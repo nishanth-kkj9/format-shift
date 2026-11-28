@@ -56,6 +56,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 class FormatShiftViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -98,7 +99,7 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
     private val heavySemaphore = Semaphore(CapabilityPlanner.DEFAULT_MAX_HEAVY_CONCURRENCY)
     private val lightSemaphore = Semaphore(2)
 
-    private val activeJobs = mutableMapOf<String, Job>()
+    private val activeJobs = ConcurrentHashMap<String, Job>()
     private var zipExportJob: Job? = null
 
     init {
@@ -196,7 +197,7 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
                     text.contains("# ") || text.contains("**") -> "md"
                     else -> "txt"
                 }
-                val file = File(dir, "shared_${System.currentTimeMillis()}.$ext")
+                val file = File(dir, "shared_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.$ext")
                 file.writeText(text, Charsets.UTF_8)
                 Uri.fromFile(file)
             }
@@ -409,12 +410,16 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
                     options = updated,
                     targetFormat = targetFormat,
                     capabilityDecision = newDecision,
+                    state = if (item.state.isActive) item.state else if (newDecision.isRunnable) TaskState.QUEUED else TaskState.UNSUPPORTED,
+                    statusMessage = if (item.state.isActive) item.statusMessage else if (newDecision.isRunnable) "Ready (${newDecision.status.label})" else newDecision.reason,
+                    errorMessage = if (item.state.isActive) item.errorMessage else if (newDecision.isRunnable) null else newDecision.reason,
                 )
             }
         }
     }
 
     fun convertSingle(itemId: String) {
+        if (activeJobs[itemId]?.isActive == true) return
         val current = _queue.value.find { it.id == itemId } ?: return
         if (current.state.isActive || !current.capabilityDecision.isRunnable || current.availableTargets.isEmpty()) {
             return
@@ -471,6 +476,7 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
         val pendingItems = _queue.value.filter {
             it.state != TaskState.COMPLETED &&
                 !it.state.isActive &&
+                activeJobs[it.id]?.isActive != true &&
                 it.capabilityDecision.isRunnable &&
                 it.availableTargets.isNotEmpty()
         }
@@ -512,25 +518,34 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
         val targetExt = item.targetFormat.lowercase()
         val outFile = File(outDir, "${safeBase}_${item.id.take(6)}_converted.$targetExt")
 
+        var lastNotifiedPct = -10
+        var lastNotifiedMs = 0L
+
         fun updateProgress(pct: Int, stageMsg: String) {
+            val clamped = pct.coerceIn(0, 100)
             _queue.update { list ->
                 list.map { q ->
                     if (q.id == itemId && q.state.isActive) {
                         q.copy(
                             state = TaskState.RUNNING,
-                            progress = pct.coerceIn(0, 100),
+                            progress = clamped,
                             statusMessage = stageMsg,
                         )
                     } else q
                 }
             }
             if (isHeavy) {
-                ConversionForegroundService.startOrUpdate(
-                    context = app,
-                    title = "Converting ${item.name}",
-                    detail = stageMsg,
-                    progress = pct,
-                )
+                val now = System.currentTimeMillis()
+                if (clamped == 100 || clamped - lastNotifiedPct >= 5 || now - lastNotifiedMs >= 350L) {
+                    lastNotifiedPct = clamped
+                    lastNotifiedMs = now
+                    ConversionForegroundService.startOrUpdate(
+                        context = app,
+                        title = "Converting ${item.name}",
+                        detail = stageMsg,
+                        progress = clamped,
+                    )
+                }
             }
         }
 
@@ -853,5 +868,13 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
 
     fun notifyMessage(message: String) {
         _toastEvent.tryEmit(message)
+    }
+
+    override fun onCleared() {
+        activeJobs.values.forEach { it.cancel() }
+        activeJobs.clear()
+        zipExportJob?.cancel()
+        ConversionForegroundService.stop(getApplication())
+        super.onCleared()
     }
 }

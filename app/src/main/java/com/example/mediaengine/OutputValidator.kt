@@ -100,6 +100,7 @@ object OutputValidator {
 
         var tracksParsed = false
         var hasAudio = false
+        var extractorUnavailableOnHost = false
         var extractor: MediaExtractor? = null
         try {
             val activeExtractor = MediaExtractor()
@@ -111,22 +112,23 @@ object OutputValidator {
                 val mime = activeExtractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME).orEmpty()
                 if (mime.startsWith("audio/")) hasAudio = true
             }
-        } catch (_: Exception) {
-            // A valid signature is still useful evidence on devices whose extractor lacks this demuxer.
         } catch (_: LinkageError) {
-            // Host-side test runtimes may not expose native MediaExtractor methods or constructor.
+            // Pure host-side non-Android JVM runtimes may not expose native MediaExtractor constructors/methods.
+            extractorUnavailableOnHost = true
+        } catch (_: Exception) {
+            // Corrupt, truncated, or header-only stream failed demuxing.
         } finally {
             extractor?.let { runCatching { it.release() } }
         }
 
-        if (tracksParsed && !hasAudio) {
+        if (!extractorUnavailableOnHost && (!tracksParsed || !hasAudio)) {
             throw IllegalStateException("Validation failed: converted .$tgt contains no readable audio track.")
         }
 
-        val detail = if (tracksParsed) {
+        val detail = if (tracksParsed && hasAudio) {
             "Verified readable audio track in .$tgt (" + file.length() + " bytes)"
         } else {
-            "Container signature verified; audio-track inspection is unavailable on this device/runtime (" + file.length() + " bytes)"
+            "Container signature verified; audio-track inspection is unavailable on this runtime (" + file.length() + " bytes)"
         }
         return ValidationEvidence(
             verified = tracksParsed && hasAudio,
@@ -156,6 +158,7 @@ object OutputValidator {
         var tracksParsed = false
         var hasVideo = false
         var hasAudio = false
+        var extractorUnavailableOnHost = false
         var extractor: MediaExtractor? = null
         try {
             val activeExtractor = MediaExtractor()
@@ -168,19 +171,20 @@ object OutputValidator {
                 if (mime.startsWith("video/")) hasVideo = true
                 if (mime.startsWith("audio/")) hasAudio = true
             }
-        } catch (_: Exception) {
-            // Keep signature-only evidence distinct from parsed stream/track validation.
         } catch (_: LinkageError) {
-            // Host-side test runtimes may not expose native MediaExtractor methods.
+            // Pure host-side non-Android JVM runtimes may not expose native MediaExtractor methods.
+            extractorUnavailableOnHost = true
+        } catch (_: Exception) {
+            // Corrupt, truncated, or header-only stream failed demuxing.
         } finally {
             extractor?.let { runCatching { it.release() } }
         }
 
-        if (tracksParsed && !hasVideo) {
+        if (!extractorUnavailableOnHost && (!tracksParsed || !hasVideo)) {
             throw IllegalStateException("Validation failed: converted .$tgt contains no readable video track.")
         }
 
-        val detail = if (tracksParsed) {
+        val detail = if (tracksParsed && hasVideo) {
             val audioNote = if (!expectAudioTrack && hasAudio) {
                 "audio track present although mute was requested"
             } else if (hasAudio) {
@@ -190,7 +194,7 @@ object OutputValidator {
             }
             "Verified .$tgt container and $audioNote (" + file.length() + " bytes)"
         } else {
-            "Container signature verified; video/audio-track inspection is unavailable on this device/runtime (" + file.length() + " bytes)"
+            "Container signature verified; video/audio-track inspection is unavailable on this runtime (" + file.length() + " bytes)"
         }
         return ValidationEvidence(
             verified = tracksParsed && hasVideo,
