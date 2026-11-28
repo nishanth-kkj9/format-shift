@@ -100,20 +100,22 @@ object OutputValidator {
 
         var tracksParsed = false
         var hasAudio = false
-        val extractor = MediaExtractor()
+        var extractor: MediaExtractor? = null
         try {
-            extractor.setDataSource(file.absolutePath)
+            val activeExtractor = MediaExtractor()
+            extractor = activeExtractor
+            activeExtractor.setDataSource(file.absolutePath)
             tracksParsed = true
-            for (index in 0 until extractor.trackCount) {
-                val mime = extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME).orEmpty()
+            for (index in 0 until activeExtractor.trackCount) {
+                val mime = activeExtractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME).orEmpty()
                 if (mime.startsWith("audio/")) hasAudio = true
             }
         } catch (_: Exception) {
             // A valid signature is still useful evidence on devices whose extractor lacks this demuxer.
         } catch (_: LinkageError) {
-            // Host-side test runtimes may not expose native MediaExtractor methods.
+            // Host-side test runtimes may not expose native MediaExtractor methods or constructor.
         } finally {
-            runCatching { extractor.release() }
+            extractor?.let { runCatching { it.release() } }
         }
 
         if (tracksParsed && !hasAudio) {
