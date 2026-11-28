@@ -1,32 +1,10 @@
-node_modules/
-build/
-dist/
-coverage/
+*.iml
+.gradle
+/local.properties
+/.idea/
 .DS_Store
-*.log
-*.err
-graphify-out/
-plans/
-probe/out*/
-probe/audio/
-test-results/
-playwright-report/
-blob-report/
-.playwright-mcp/
-test-1s.mp4
-test-1s.png
-test-2s.wav
-.env*
-!.env.example
-
-# IDE
-.vscode/
-.analysis/
-
-# local review & analysis artifacts
-.review/
-repomix-output.xml
-*.bak
-
-# editor/agent local state
-.serena/
+/build
+/app/build
+/captures
+.externalNativeBuild
+.cxx

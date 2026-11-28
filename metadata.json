@@ -1,0 +1,8 @@
+{
+  "name": "FormatShift",
+  "description": "Universal file converter for images, audio, video, data, and documents on Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

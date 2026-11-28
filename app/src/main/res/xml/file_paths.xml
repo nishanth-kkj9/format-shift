@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="converted_cache" path="converted/" />
+    <cache-path name="samples_cache" path="samples/" />
+    <cache-path name="zips_cache" path="zips/" />
+    <files-path name="converted_files" path="converted/" />
+</paths>

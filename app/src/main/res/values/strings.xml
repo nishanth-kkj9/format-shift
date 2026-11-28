@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">FormatShift</string>
+    <string name="app_tagline">Universal High-Performance Media &amp; Data Engine</string>
+    <string name="hero_badge">Universal On-Device Format Engine</string>
+    <string name="hero_title">Convert Every Format into Selected Format</string>
+    <string name="hero_subtitle">Instant conversion for PNG, JPG, WEBP, GIF, BMP, ICO, SVG, WAV, M4A, AAC, MP4, WEBM, JSON, CSV, TSV, XML, YAML, MD, HTML &amp; TXT.</string>
+    <string name="cd_brand_logo">FormatShift logo</string>
+    <string name="cd_format_guide">Format Guide &amp; Cheat Sheet</string>
+    <string name="cd_api_snippets">Developer API Snippets</string>
+    <string name="cd_history">Conversion History</string>
+    <string name="cd_toggle_theme">Toggle Light/Dark Theme</string>
+    <string name="cd_close">Close</string>
+    <string name="cd_remove_item">Remove from Queue</string>
+    <string name="cd_cancel_conversion">Cancel Conversion</string>
+    <string name="cd_options">Adjust Quality &amp; Fine-Tuning Options</string>
+    <string name="cd_preview">Preview Before / After Quality</string>
+    <string name="cd_download">Save Converted File</string>
+    <string name="cd_share">Share Converted File</string>
+    <string name="cd_hero_banner">FormatShift abstract digital backdrop</string>
+</resources>
