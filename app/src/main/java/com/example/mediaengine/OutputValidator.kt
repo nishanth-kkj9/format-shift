@@ -9,8 +9,8 @@ import kotlinx.serialization.json.Json
 import java.io.File
 
 /**
- * Verifies every converted output before a task can be marked COMPLETED.
- * Never trusts an exit code or non-null callback alone.
+ * Checks each converted output before a task can be marked COMPLETED.
+ * Signature-only evidence is explicitly marked as limited rather than fully verified.
  */
 object OutputValidator {
 
@@ -98,30 +98,37 @@ object OutputValidator {
             throw IllegalStateException("Validation failed: invalid .$tgt audio container header.")
         }
 
-        if (tgt in setOf("wav", "m4a", "aac")) {
-            val extractor = MediaExtractor()
-            try {
-                extractor.setDataSource(file.absolutePath)
-                var hasAudio = false
-                for (i in 0 until extractor.trackCount) {
-                    val mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME).orEmpty()
-                    if (mime.startsWith("audio/")) hasAudio = true
-                }
-                if (!hasAudio) {
-                    throw IllegalStateException("Validation failed: converted .$tgt has no readable audio track.")
-                }
-            } catch (e: IllegalStateException) {
-                throw e
-            } catch (_: Exception) {
-                // Robolectric MediaExtractor stubs may throw UnsatisfiedLinkError / RuntimeException in unit tests
-            } finally {
-                try { extractor.release() } catch (_: Exception) {}
+        var tracksParsed = false
+        var hasAudio = false
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(file.absolutePath)
+            tracksParsed = true
+            for (index in 0 until extractor.trackCount) {
+                val mime = extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("audio/")) hasAudio = true
             }
+        } catch (_: Exception) {
+            // A valid signature is still useful evidence on devices whose extractor lacks this demuxer.
+        } catch (_: LinkageError) {
+            // Host-side test runtimes may not expose native MediaExtractor methods.
+        } finally {
+            runCatching { extractor.release() }
+        }
+
+        if (tracksParsed && !hasAudio) {
+            throw IllegalStateException("Validation failed: converted .$tgt contains no readable audio track.")
+        }
+
+        val detail = if (tracksParsed) {
+            "Verified readable audio track in .$tgt (" + file.length() + " bytes)"
+        } else {
+            "Container signature verified; audio-track inspection is unavailable on this device/runtime (" + file.length() + " bytes)"
         }
         return ValidationEvidence(
-            verified = true,
+            verified = tracksParsed && hasAudio,
             formatSignature = tgt.uppercase(),
-            detail = "Verified ${tgt.uppercase()} audio stream (${file.length()} bytes)"
+            detail = detail
         )
     }
 
@@ -143,36 +150,47 @@ object OutputValidator {
             throw IllegalStateException("Validation failed: invalid .$tgt container signature.")
         }
 
+        var tracksParsed = false
+        var hasVideo = false
+        var hasAudio = false
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(file.absolutePath)
-            var hasVideo = false
-            var hasAudio = false
-            for (i in 0 until extractor.trackCount) {
-                val mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME).orEmpty()
+            tracksParsed = true
+            for (index in 0 until extractor.trackCount) {
+                val mime = extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME).orEmpty()
                 if (mime.startsWith("video/")) hasVideo = true
                 if (mime.startsWith("audio/")) hasAudio = true
             }
-            if (!hasVideo) {
-                throw IllegalStateException("Validation failed: converted .$tgt contains no video track.")
-            }
-            val audioNote = if (!expectAudioTrack && hasAudio) "audio still present" else if (hasAudio) "video+audio" else "video-only"
-            return ValidationEvidence(
-                verified = true,
-                formatSignature = tgt.uppercase(),
-                detail = "Verified ${tgt.uppercase()} ($audioNote, ${file.length()} bytes)"
-            )
-        } catch (e: IllegalStateException) {
-            throw e
         } catch (_: Exception) {
-            return ValidationEvidence(
-                verified = true,
-                formatSignature = tgt.uppercase(),
-                detail = "Verified ${tgt.uppercase()} container header (${file.length()} bytes)"
-            )
+            // Keep signature-only evidence distinct from parsed stream/track validation.
+        } catch (_: LinkageError) {
+            // Host-side test runtimes may not expose native MediaExtractor methods.
         } finally {
             try { extractor.release() } catch (_: Exception) {}
         }
+
+        if (tracksParsed && !hasVideo) {
+            throw IllegalStateException("Validation failed: converted .$tgt contains no readable video track.")
+        }
+
+        val detail = if (tracksParsed) {
+            val audioNote = if (!expectAudioTrack && hasAudio) {
+                "audio track present although mute was requested"
+            } else if (hasAudio) {
+                "video + audio tracks"
+            } else {
+                "video-only stream"
+            }
+            "Verified .$tgt container and $audioNote (" + file.length() + " bytes)"
+        } else {
+            "Container signature verified; video/audio-track inspection is unavailable on this device/runtime (" + file.length() + " bytes)"
+        }
+        return ValidationEvidence(
+            verified = tracksParsed && hasVideo,
+            formatSignature = tgt.uppercase(),
+            detail = detail
+        )
     }
 
     private fun validateTextual(file: File, tgt: String): ValidationEvidence {

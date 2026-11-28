@@ -66,7 +66,7 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
     val history: StateFlow<List<ConversionHistoryItem>> = historyRepo.history
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    private val _deviceCapabilities = MutableStateFlow(DeviceCodecProbe.probe(application))
+    private val _deviceCapabilities = MutableStateFlow(DeviceCodecProbe.probe(application, includeFfmpeg = false))
     val deviceCapabilities: StateFlow<DeviceCapabilities> = _deviceCapabilities.asStateFlow()
 
     private val _auditMatrix = MutableStateFlow(CapabilityPlanner.buildAuditMatrix(_deviceCapabilities.value))
@@ -97,6 +97,13 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
     private var zipExportJob: Job? = null
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            val probed = DeviceCodecProbe.probe(getApplication())
+            withContext(Dispatchers.Main.immediate) {
+                _deviceCapabilities.value = probed
+                _auditMatrix.value = CapabilityPlanner.buildAuditMatrix(probed)
+            }
+        }
         viewModelScope.launch {
             val recovered = historyRepo.recoverInterruptedTasks()
             if (recovered != null) {
@@ -115,9 +122,13 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun refreshDeviceCapabilities() {
-        val probed = DeviceCodecProbe.probe(getApplication())
-        _deviceCapabilities.value = probed
-        _auditMatrix.value = CapabilityPlanner.buildAuditMatrix(probed)
+        viewModelScope.launch(Dispatchers.IO) {
+            val probed = DeviceCodecProbe.probe(getApplication())
+            withContext(Dispatchers.Main.immediate) {
+                _deviceCapabilities.value = probed
+                _auditMatrix.value = CapabilityPlanner.buildAuditMatrix(probed)
+            }
+        }
     }
 
     fun toggleTheme() {
@@ -132,10 +143,12 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
     fun addUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
         val app = getApplication<Application>()
-        val device = DeviceCodecProbe.probe(app)
-        _deviceCapabilities.value = device
 
         viewModelScope.launch {
+            val device = withContext(Dispatchers.IO) { DeviceCodecProbe.probe(app) }
+            _deviceCapabilities.value = device
+            _auditMatrix.value = CapabilityPlanner.buildAuditMatrix(device)
+
             val newItems = withContext(Dispatchers.IO) {
                 uris.map { uri ->
                     SafStorageHelper.tryTakePersistableReadPermission(app.contentResolver, uri)
@@ -527,7 +540,11 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
                         q.copy(
                             state = TaskState.COMPLETED,
                             progress = 100,
-                            statusMessage = "Verified (${artifact.validation.formatSignature})",
+                            statusMessage = if (artifact.validation.verified) {
+                                "Verified (${artifact.validation.formatSignature})"
+                            } else {
+                                "Created — limited validation (${artifact.validation.formatSignature})"
+                            },
                             elapsedMs = elapsedMs,
                             convertedFilePath = artifact.outputFile.absolutePath,
                             convertedSize = convertedSize,

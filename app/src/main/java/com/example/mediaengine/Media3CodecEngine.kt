@@ -141,7 +141,7 @@ object Media3CodecEngine {
             "gif" -> withContext(Dispatchers.IO) {
                 convertVideoToGif(context, sourceUri, videoOptions, outputFile, isConstrainedRam, onProgress)
             }
-            "mp4", "mov", "webm", "m4a" -> {
+            "mp4", "m4a" -> {
                 if (tgt == "m4a" && !hasAudioTrack(context, sourceUri)) {
                     throw IllegalStateException("No audio track found in video file")
                 }
@@ -206,10 +206,6 @@ object Media3CodecEngine {
 
         val builder = Transformer.Builder(context)
         when (targetFormat) {
-            "webm" -> {
-                builder.setVideoMimeType(MimeTypes.VIDEO_VP9)
-                builder.setAudioMimeType(MimeTypes.AUDIO_OPUS)
-            }
             "m4a" -> {
                 builder.setAudioMimeType(MimeTypes.AUDIO_AAC)
             }

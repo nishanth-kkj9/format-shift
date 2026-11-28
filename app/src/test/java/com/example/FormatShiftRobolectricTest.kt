@@ -216,4 +216,17 @@ class FormatShiftRobolectricTest {
         bmp.recycle()
         return file
     }
+    @Test
+    fun audioContainerHeaderWithoutReadableTrackIsMarkedAsLimitedValidation() {
+        val id3File = File(tempDir, "header-only.mp3")
+        id3File.writeBytes(byteArrayOf(
+            0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00
+        ) + ByteArray(128))
+
+        val evidence = OutputValidator.validate(id3File, FileCategory.AUDIO, "mp3")
+        assertFalse("An ID3 signature alone must not claim the audio track was verified.", evidence.verified)
+        assertTrue(evidence.detail.contains("signature", ignoreCase = true))
+    }
+
 }

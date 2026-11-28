@@ -18,6 +18,8 @@ class CapabilityPlannerTest {
 
     private fun baseVivoApi30Device(
         ffmpegAvailable: Boolean = false,
+        ffmpegEncoders: Set<String> = emptySet(),
+        ffmpegDecoders: Set<String> = emptySet(),
         freeCacheBytes: Long = 2L * 1024L * 1024L * 1024L,
     ) = DeviceCapabilities(
         apiLevel = 30,
@@ -27,6 +29,8 @@ class CapabilityPlannerTest {
         decoderMimes = setOf("audio/mpeg", "audio/mp4a-latm", "audio/flac", "video/avc"),
         encoderMimes = setOf("audio/mp4a-latm", "video/avc"),
         ffmpegAvailable = ffmpegAvailable,
+        ffmpegEncoders = ffmpegEncoders,
+        ffmpegDecoders = ffmpegDecoders,
         supportedAbis = listOf("arm64-v8a"),
     )
 
@@ -49,7 +53,11 @@ class CapabilityPlannerTest {
 
     @Test
     fun bundlingFfmpegAar_unlocksMp3MkvAndFlvAsBeta() {
-        val device = baseVivoApi30Device(ffmpegAvailable = true)
+        val device = baseVivoApi30Device(
+            ffmpegAvailable = true,
+            ffmpegEncoders = setOf("libmp3lame", "mpeg4", "aac", "libvorbis", "libopus", "libvpx-vp9", "flac", "gif", "pcm_s16le"),
+            ffmpegDecoders = setOf("mp3", "mp3float", "pcm_s16le", "vorbis", "opus", "aac", "flac", "h264"),
+        )
 
         val mp3Decision = CapabilityPlanner.plan(FileCategory.AUDIO, "wav", "mp3", device)
         assertEquals(CapabilityStatus.BETA, mp3Decision.status)
@@ -114,4 +122,42 @@ class CapabilityPlannerTest {
         val matrix = CapabilityPlanner.buildAuditMatrix(baseVivoApi30Device())
         assertEquals(216, matrix.size)
     }
+    @Test
+    fun webmAndMovAreNotAdvertisedFromMedia3CodecNamesAlone() {
+        val device = baseVivoApi30Device().copy(
+            encoderMimes = setOf("audio/mp4a-latm", "video/avc", "video/x-vnd.on2.vp9", "audio/opus")
+        )
+        val webm = CapabilityPlanner.plan(FileCategory.VIDEO, "mp4", "webm", device)
+        val mov = CapabilityPlanner.plan(FileCategory.VIDEO, "mp4", "mov", device)
+        assertEquals(CapabilityStatus.DEVICE_UNAVAILABLE, webm.status)
+        assertEquals(CapabilityStatus.DEVICE_UNAVAILABLE, mov.status)
+        assertFalse(webm.isRunnable)
+        assertFalse(mov.isRunnable)
+    }
+
+    @Test
+    fun ffmpegFormatRequiresItsActualEncoderRatherThanOnlyTheAar() {
+        val device = baseVivoApi30Device(
+            ffmpegAvailable = true,
+            ffmpegDecoders = setOf("pcm_s16le", "mp3", "h264"),
+            ffmpegEncoders = setOf("mpeg4", "aac"),
+        )
+        val mp3 = CapabilityPlanner.plan(FileCategory.AUDIO, "wav", "mp3", device)
+        val mov = CapabilityPlanner.plan(FileCategory.VIDEO, "mp4", "mov", device)
+        assertEquals(CapabilityStatus.DEVICE_UNAVAILABLE, mp3.status)
+        assertEquals(CapabilityStatus.BETA, mov.status)
+    }
+
+    @Test
+    fun webmRequiresBothLibvpxAndLibopusEncoders() {
+        val videoOnly = baseVivoApi30Device(
+            ffmpegAvailable = true,
+            ffmpegDecoders = setOf("h264", "aac", "opus"),
+            ffmpegEncoders = setOf("libvpx-vp9"),
+        )
+        val complete = videoOnly.copy(ffmpegEncoders = setOf("libvpx-vp9", "libopus"))
+        assertFalse(CapabilityPlanner.plan(FileCategory.VIDEO, "mp4", "webm", videoOnly).isRunnable)
+        assertTrue(CapabilityPlanner.plan(FileCategory.VIDEO, "mp4", "webm", complete).isRunnable)
+    }
+
 }

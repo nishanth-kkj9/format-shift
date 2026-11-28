@@ -39,7 +39,7 @@ object ConversionRouter {
         outputFile: File,
         onStage: (Int, String) -> Unit,
     ): ConversionArtifact {
-        val deviceCaps = DeviceCodecProbe.probe(context)
+        val deviceCaps = withContext(Dispatchers.IO) { DeviceCodecProbe.probe(context) }
         val decision = CapabilityPlanner.plan(
             category = category,
             sourceFormat = sourceFormat,
@@ -162,7 +162,8 @@ object ConversionRouter {
                         staged
                     }
                     onStage(30, "Running local FFmpegKitNext pipeline...")
-                    withContext(Dispatchers.IO) {
+                    var outputValidated = false
+                    try {
                         val args = LocalFfmpegEngine.buildArguments(
                             category = category,
                             inputPath = stagedInput.absolutePath,
@@ -171,21 +172,26 @@ object ConversionRouter {
                             audioOptions = options.audio,
                             videoOptions = options.video,
                         )
-                        LocalFfmpegEngine.execute(args, outputFile)
+                        LocalFfmpegEngine.executeCancellable(args, outputFile)
+                        onStage(95, "Validating generated output...")
+                        val evidence = withContext(Dispatchers.IO) {
+                            OutputValidator.validate(
+                                outputFile = outputFile,
+                                category = category,
+                                targetFormat = targetExt,
+                                expectAudioTrack = !options.video.muteAudio
+                            )
+                        }
+                        outputValidated = true
+                        return ConversionArtifact(
+                            outputFile = outputFile,
+                            mimeType = mimeType,
+                            validation = evidence,
+                            engineUsed = decision.engine,
+                        )
+                    } finally {
+                        if (!outputValidated) outputFile.delete()
                     }
-                    onStage(95, "Validating generated output...")
-                    val evidence = OutputValidator.validate(
-                        outputFile = outputFile,
-                        category = category,
-                        targetFormat = targetExt,
-                        expectAudioTrack = !options.video.muteAudio
-                    )
-                    return ConversionArtifact(
-                        outputFile = outputFile,
-                        mimeType = mimeType,
-                        validation = evidence,
-                        engineUsed = decision.engine,
-                    )
                 }
 
                 EngineType.UNSUPPORTED -> throw UnsupportedOperationException(decision.reason)
