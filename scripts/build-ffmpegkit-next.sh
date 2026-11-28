@@ -97,7 +97,7 @@ rm -rf "$OUTPUT_REPO/com/arthenica/ffmpeg-kit-next"
 cp -a "$MAVEN_SOURCE/com/arthenica/ffmpeg-kit-next" "$OUTPUT_REPO/com/arthenica/"
 cp "$SOURCE_DIR/LICENSE" "$OUTPUT_REPO/FFMPEGKITNEXT-LICENSE.txt"
 
-READELF="$(find "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt" -type f -name llvm-readelf -print -quit)"
+READELF="$(find "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt" -name llvm-readelf -print -quit)"
 [[ -x "$READELF" ]] || fail "llvm-readelf was not found in the selected Android NDK."
 
 VERIFY_DIR="$WORK_DIR/verify-aar"

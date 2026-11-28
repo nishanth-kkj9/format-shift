@@ -160,4 +160,16 @@ class CapabilityPlannerTest {
         assertTrue(CapabilityPlanner.plan(FileCategory.VIDEO, "mp4", "webm", complete).isRunnable)
     }
 
+    @Test
+    fun avifFfmpegDecoderDoesNotPretendBitmapFactoryRouteCanDecodeIt() {
+        val api30WithFfmpeg = baseVivoApi30Device(
+            ffmpegAvailable = true,
+            ffmpegDecoders = setOf("libdav1d", "av1", "h264"),
+            ffmpegEncoders = setOf("libaom-av1"),
+        )
+        val decision = CapabilityPlanner.plan(FileCategory.IMAGE, "avif", "png", api30WithFfmpeg)
+        assertEquals(CapabilityStatus.DEVICE_UNAVAILABLE, decision.status)
+        assertFalse(decision.isRunnable)
+    }
+
 }

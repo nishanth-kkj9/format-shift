@@ -13,7 +13,7 @@ export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
   echo "Set ANDROID_NDK_ROOT to the installed Android NDK." >&2
   exit 1
 }
-READELF="$(find "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt" -type f -name llvm-readelf -print -quit)"
+READELF="$(find "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt" -name llvm-readelf -print -quit)"
 [[ -x "$READELF" ]] || {
   echo "NDK llvm-readelf not found." >&2
   exit 1

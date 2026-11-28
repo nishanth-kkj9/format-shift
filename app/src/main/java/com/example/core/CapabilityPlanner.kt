@@ -126,13 +126,14 @@ object CapabilityPlanner {
         }
 
         if (src == "avif") {
-            val hasPlatformAvifDecode = device.apiLevel >= 31 || "video/av01" in device.decoderMimes
-            val hasFfmpegAvifDecode = device.ffmpegAvailable && ("libdav1d" in device.ffmpegDecoders || "av1" in device.ffmpegDecoders)
-            if (!hasPlatformAvifDecode && !hasFfmpegAvifDecode) {
+            // AVIF input is routed through AndroidImageEngine/BitmapFactory, not FFmpeg.
+            // A generic AV1 MediaCodec or optional FFmpeg decoder does not make that route usable.
+            val hasPlatformAvifDecode = device.apiLevel >= 31
+            if (!hasPlatformAvifDecode) {
                 return CapabilityDecision(
                     engine = EngineType.UNSUPPORTED,
                     status = CapabilityStatus.DEVICE_UNAVAILABLE,
-                    reason = "AVIF decoding requires Android 12+ (API 31), an AV1 MediaCodec decoder, or a local FFmpegKitNext AAR with libdav1d (current API ${device.apiLevel}).",
+                    reason = "AVIF input currently requires Android 12+ (API 31) platform image decoding; the Android 11 image route cannot use the optional FFmpeg AV1 decoder (current API ${device.apiLevel}).",
                     runtimeProbeDetail = "API ${device.apiLevel}, AV1 decoder absent"
                 )
             }
