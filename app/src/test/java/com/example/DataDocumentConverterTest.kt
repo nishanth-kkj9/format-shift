@@ -92,4 +92,28 @@ class DataDocumentConverterTest {
         val outMd = tempFolder.newFile("excluded.md")
         DataDocumentConverter.convert("<h1>Test</h1>", "page.html", "md", DataConversionOptions(), outMd) {}
     }
+
+    @Test
+    fun markdownToHtml_rendersListsBlockquotesAndInlineCode() {
+        val md = "# Heading\n- First `code` item\n- **Bold** item\n> Offline quote"
+        val outHtml = tempFolder.newFile("rich.html")
+        DataDocumentConverter.convert(md, "notes.md", "html", DataConversionOptions(), outHtml) {}
+        val html = outHtml.readText(Charsets.UTF_8)
+        assertTrue(html.contains("<ul>") && html.contains("<li>First <code>code</code> item</li>"))
+        assertTrue(html.contains("<li><b>Bold</b> item</li>"))
+        assertTrue(html.contains("<blockquote>Offline quote</blockquote>"))
+    }
+
+    @Test
+    fun markdownToTxt_stripsFormattingAndKeepsReadableLinks() {
+        val md = "# Summary\n**Fast** and `offline` [Site](https://example.org)\n- Item one"
+        val outTxt = tempFolder.newFile("notes.txt")
+        DataDocumentConverter.convert(md, "notes.md", "txt", DataConversionOptions(), outTxt) {}
+        val txt = outTxt.readText(Charsets.UTF_8)
+        assertFalse(txt.contains("**"))
+        assertFalse(txt.contains("`"))
+        assertTrue(txt.contains("Summary"))
+        assertTrue(txt.contains("Fast and offline Site (https://example.org)"))
+        assertTrue(txt.contains("• Item one"))
+    }
 }

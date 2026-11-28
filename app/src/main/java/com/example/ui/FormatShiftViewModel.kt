@@ -1,10 +1,12 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.core.content.FileProvider
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.CapabilityDecision
@@ -90,6 +92,9 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
     private val _batchCompletedCelebration = MutableSharedFlow<Int>(extraBufferCapacity = 4)
     val batchCompletedCelebration: SharedFlow<Int> = _batchCompletedCelebration.asSharedFlow()
 
+    private val _incomingShareNavigate = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    val incomingShareNavigate: SharedFlow<Unit> = _incomingShareNavigate.asSharedFlow()
+
     private val heavySemaphore = Semaphore(CapabilityPlanner.DEFAULT_MAX_HEAVY_CONCURRENCY)
     private val lightSemaphore = Semaphore(2)
 
@@ -138,6 +143,65 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
 
     fun selectCategory(category: FileCategory?) {
         _selectedCategory.value = category
+    }
+
+    fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val uris = linkedSetOf<Uri>()
+        when (intent.action) {
+            Intent.ACTION_VIEW -> {
+                intent.data?.let { uris.add(it) }
+            }
+            Intent.ACTION_SEND -> {
+                IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let {
+                    uris.add(it)
+                }
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let {
+                    uris.addAll(it)
+                }
+            }
+        }
+        intent.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i).uri?.let { uris.add(it) }
+            }
+        }
+
+        if (uris.isNotEmpty()) {
+            _incomingShareNavigate.tryEmit(Unit)
+            addUris(uris.toList())
+            return
+        }
+
+        if (intent.action == Intent.ACTION_SEND) {
+            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+            if (!sharedText.isNullOrEmpty()) {
+                _incomingShareNavigate.tryEmit(Unit)
+                ingestSharedText(sharedText)
+            }
+        }
+    }
+
+    private fun ingestSharedText(text: String) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val uri = withContext(Dispatchers.IO) {
+                val dir = File(app.cacheDir, "shared").apply { mkdirs() }
+                val ext = when {
+                    text.startsWith("{") || text.startsWith("[") -> "json"
+                    text.startsWith("<!doctype html", ignoreCase = true) ||
+                        text.startsWith("<html", ignoreCase = true) -> "html"
+                    text.contains("# ") || text.contains("**") -> "md"
+                    else -> "txt"
+                }
+                val file = File(dir, "shared_${System.currentTimeMillis()}.$ext")
+                file.writeText(text, Charsets.UTF_8)
+                Uri.fromFile(file)
+            }
+            addUris(listOf(uri))
+        }
     }
 
     fun addUris(uris: List<Uri>) {
@@ -764,6 +828,7 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = mimeType
                 putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newRawUri(title, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(Intent.createChooser(intent, title))

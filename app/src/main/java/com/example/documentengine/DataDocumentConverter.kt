@@ -117,11 +117,16 @@ object DataDocumentConverter {
                 throw IllegalArgumentException("Plain text/Markdown/HTML cannot be converted directly to $tgt; provide structured JSON/CSV/TSV.")
             }
             val isHtml = isHtmlSource(sourceName, sourceText)
+            val isMarkdown = ext == "md"
             if (tgt == "md" && isHtml) {
                 throw IllegalArgumentException("HTML -> Markdown is excluded.")
             }
             resultText = when (tgt) {
-                "txt" -> if (isHtml) htmlToPlainText(sourceText) else sourceText
+                "txt" -> when {
+                    isHtml -> htmlToPlainText(sourceText)
+                    isMarkdown -> markdownToPlainText(sourceText)
+                    else -> sourceText
+                }
                 "html" -> if (isHtml) sourceText else markdownToHtml(sourceText)
                 "md" -> sourceText
                 "json" -> {
@@ -447,34 +452,107 @@ object DataDocumentConverter {
         return sb.toString()
     }
 
+    fun markdownToPlainText(md: String): String {
+        return md
+            .replace("\r\n", "\n")
+            .replace(Regex("```[a-zA-Z0-9_-]*\\n([\\s\\S]*?)```"), "$1")
+            .replace(Regex("^#{1,6}\\s+", RegexOption.MULTILINE), "")
+            .replace(Regex("^>\\s?", RegexOption.MULTILINE), "")
+            .replace(Regex("^[-*_]{3,}\\s*$", RegexOption.MULTILINE), "")
+            .replace(Regex("^\\s*[-*+]\\s+", RegexOption.MULTILINE), "• ")
+            .replace(Regex("!\\[([^\\]]*)]\\(([^)]+)\\)"), "$1")
+            .replace(Regex("\\[([^\\]]+)]\\(([^)]+)\\)")) { match ->
+                val label = match.groupValues[1]
+                val url = sanitizeUrl(match.groupValues[2])
+                if (url == "#") label else "$label ($url)"
+            }
+            .replace(Regex("\\*\\*(.*?)\\*\\*"), "$1")
+            .replace(Regex("__(.*?)__"), "$1")
+            .replace(Regex("\\*(.*?)\\*"), "$1")
+            .replace(Regex("`([^`]+)`"), "$1")
+            .replace(Regex("\\n{3,}"), "\n\n")
+            .trim()
+    }
+
     fun markdownToHtml(md: String): String {
-        var html = md
+        fun formatInline(escapedLine: String): String {
+            return escapedLine
+                .replace(Regex("`([^`]+)`"), "<code>$1</code>")
+                .replace(Regex("\\*\\*(.*?)\\*\\*"), "<b>$1</b>")
+                .replace(Regex("\\*(.*?)\\*"), "<i>$1</i>")
+                .replace(Regex("\\[(.*?)\\]\\((.*?)\\)")) { match ->
+                    val text = match.groupValues[1]
+                    val url = match.groupValues[2]
+                    val safeUrl = sanitizeUrl(url).replace("\"", "&quot;").replace("'", "&apos;")
+                    "<a href=\"$safeUrl\">$text</a>"
+                }
+        }
+
+        val escaped = md
+            .replace("\r\n", "\n")
             .replace("&", "&amp;")
             .replace("<", "&lt;")
             .replace(">", "&gt;")
             .replace("\"", "&quot;")
             .replace("'", "&apos;")
 
-        val multiline = setOf(RegexOption.MULTILINE, RegexOption.IGNORE_CASE)
-        html = html
-            .replace(Regex("^### (.*)$", multiline), "<h3>$1</h3>")
-            .replace(Regex("^## (.*)$", multiline), "<h2>$1</h2>")
-            .replace(Regex("^# (.*)$", multiline), "<h1>$1</h1>")
-            .replace(Regex("\\*\\*(.*?)\\*\\*", RegexOption.IGNORE_CASE), "<b>$1</b>")
-            .replace(Regex("\\*(.*?)\\*", RegexOption.IGNORE_CASE), "<i>$1</i>")
-            .replace(Regex("\\[(.*?)\\]\\((.*?)\\)")) { match ->
-                val text = match.groupValues[1]
-                val url = match.groupValues[2]
-                val safeUrl = sanitizeUrl(url).replace("\"", "&quot;").replace("'", "&apos;")
-                "<a href=\"$safeUrl\">$text</a>"
+        val lines = escaped.split("\n")
+        val body = StringBuilder()
+        var inList = false
+
+        fun closeList() {
+            if (inList) {
+                body.append("</ul>\n")
+                inList = false
             }
-            .replace(Regex("\n"), "<br />\n")
+        }
+
+        for (rawLine in lines) {
+            val trimmed = rawLine.trim()
+            when {
+                trimmed.isEmpty() -> {
+                    closeList()
+                }
+                Regex("^[-*_]{3,}$").matches(trimmed) -> {
+                    closeList()
+                    body.append("<hr />\n")
+                }
+                trimmed.startsWith("### ") -> {
+                    closeList()
+                    body.append("<h3>").append(formatInline(trimmed.removePrefix("### "))).append("</h3>\n")
+                }
+                trimmed.startsWith("## ") -> {
+                    closeList()
+                    body.append("<h2>").append(formatInline(trimmed.removePrefix("## "))).append("</h2>\n")
+                }
+                trimmed.startsWith("# ") -> {
+                    closeList()
+                    body.append("<h1>").append(formatInline(trimmed.removePrefix("# "))).append("</h1>\n")
+                }
+                trimmed.startsWith("&gt; ") -> {
+                    closeList()
+                    body.append("<blockquote>").append(formatInline(trimmed.removePrefix("&gt; "))).append("</blockquote>\n")
+                }
+                trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
+                    if (!inList) {
+                        body.append("<ul>\n")
+                        inList = true
+                    }
+                    body.append("<li>").append(formatInline(trimmed.drop(2))).append("</li>\n")
+                }
+                else -> {
+                    closeList()
+                    body.append("<p>").append(formatInline(trimmed)).append("</p>\n")
+                }
+            }
+        }
+        closeList()
 
         return """<!DOCTYPE html>
 <html>
 <head><meta charset="utf-8"/><title>Converted Document</title></head>
-<body style="font-family:sans-serif;padding:2rem;">
-$html
+<body style="font-family:sans-serif;padding:2rem;line-height:1.6;">
+${body.toString().trimEnd()}
 </body>
 </html>"""
     }

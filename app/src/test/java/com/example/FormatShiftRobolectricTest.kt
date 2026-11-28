@@ -1,12 +1,16 @@
 package com.example
 
 import android.Manifest
+import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.net.Uri
+import android.os.Looper
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.ConversionItem
@@ -23,6 +27,7 @@ import com.example.mediaengine.SvgAdapter
 import com.example.storage.FormatShiftDatabase
 import com.example.storage.HistoryRepository
 import com.example.storage.ZipExporter
+import com.example.ui.FormatShiftViewModel
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -34,7 +39,9 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.ZipFile
@@ -233,4 +240,77 @@ class FormatShiftRobolectricTest {
         }
     }
 
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun androidImageEngine_preservesTransparencyWhenBgIsTransparentAndCompositesWhiteForJpg() {
+        val srcFile = File(tempDir, "alpha.png")
+        val bmp = Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(Color.TRANSPARENT)
+        FileOutputStream(srcFile).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bmp.recycle()
+
+        val pngOut = File(tempDir, "alpha_out.png")
+        AndroidImageEngine.convert(
+            contentResolver = context.contentResolver,
+            sourceUri = Uri.fromFile(srcFile),
+            sourceFormat = "png",
+            targetFormat = "png",
+            options = ImageConversionOptions(),
+            outputFile = pngOut,
+            isConstrainedRam = false,
+        )
+        val decodedPng = BitmapFactory.decodeFile(pngOut.absolutePath)
+        assertNotNull(decodedPng)
+        assertEquals(0, Color.alpha(decodedPng.getPixel(10, 10)))
+        decodedPng.recycle()
+
+        val jpgOut = File(tempDir, "alpha_out.jpg")
+        AndroidImageEngine.convert(
+            contentResolver = context.contentResolver,
+            sourceUri = Uri.fromFile(srcFile),
+            sourceFormat = "png",
+            targetFormat = "jpg",
+            options = ImageConversionOptions(),
+            outputFile = jpgOut,
+            isConstrainedRam = false,
+        )
+        val decodedJpg = BitmapFactory.decodeFile(jpgOut.absolutePath)
+        assertNotNull(decodedJpg)
+        assertEquals(255, Color.red(decodedJpg.getPixel(10, 10)))
+        assertEquals(255, Color.green(decodedJpg.getPixel(10, 10)))
+        assertEquals(255, Color.blue(decodedJpg.getPixel(10, 10)))
+        decodedJpg.recycle()
+    }
+
+    @Test
+    fun viewModel_handleIncomingIntent_enqueuesSharedStreamsAndSharedText() {
+        val samplePng = createSamplePng(File(tempDir, "shared_photo.png"), 24, 24)
+        val app = context.applicationContext as Application
+        val vm = FormatShiftViewModel(app)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
+            putExtra(Intent.EXTRA_STREAM, Uri.fromFile(samplePng))
+        }
+        vm.handleIncomingIntent(sendIntent)
+
+        val textIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/json"
+            putExtra(Intent.EXTRA_TEXT, """[{"name":"FormatShift","offline":true}]""")
+        }
+        vm.handleIncomingIntent(textIntent)
+
+        val mainLooper = Shadows.shadowOf(Looper.getMainLooper())
+        val deadline = System.currentTimeMillis() + 10_000L
+        while (vm.queue.value.size < 2 && System.currentTimeMillis() < deadline) {
+            mainLooper.idle()
+            Thread.sleep(20L)
+        }
+        mainLooper.idle()
+
+        assertEquals(2, vm.queue.value.size)
+        assertTrue(vm.queue.value.any { it.category == FileCategory.IMAGE })
+        assertTrue(vm.queue.value.any { it.category == FileCategory.DATA && it.originalExtension == "json" })
+    }
 }

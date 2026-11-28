@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
@@ -125,6 +126,7 @@ fun PreviewDialog(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
+                .widthIn(max = 600.dp)
                 .padding(16.dp),
             shape = RoundedCornerShape(24.dp),
             color = if (extra.isDark) Color(0xFF0F172A) else Color.White,
@@ -538,6 +540,20 @@ private fun ImageSplitSliderPreview(
                 )
             }
 
+            if (abs(sliderFraction - 0.5f) > 0.08f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .clickable { sliderFraction = 0.5f }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text("Center 50%", fontSize = 10.sp, color = Color.White)
+                }
+            }
+
             if (zoomScale > 1.05f) {
                 Row(
                     modifier = Modifier
@@ -598,31 +614,46 @@ private fun AudioMiniPlayerCard(
 ) {
     val extra = LocalFormatShiftColors.current
     val context = LocalContext.current
-    var isPlaying by remember { mutableStateOf(false) }
-    var progress by remember { mutableFloatStateOf(0f) }
-    var durationMs by remember { mutableIntStateOf(0) }
-    var currentMs by remember { mutableIntStateOf(0) }
+    var isPlaying by remember(uri) { mutableStateOf(false) }
+    var isPrepared by remember(uri) { mutableStateOf(false) }
+    var progress by remember(uri) { mutableFloatStateOf(0f) }
+    var durationMs by remember(uri) { mutableIntStateOf(0) }
+    var currentMs by remember(uri) { mutableIntStateOf(0) }
     var playbackError by remember(uri) { mutableStateOf<String?>(null) }
 
-    val player = remember(uri) {
-        MediaPlayer().apply {
-            try {
-                setDataSource(context, uri)
-                prepare()
-                durationMs = duration.coerceAtLeast(1)
-                setOnCompletionListener {
+    val player = remember(uri) { MediaPlayer() }
+
+    DisposableEffect(player, uri) {
+        var disposed = false
+        try {
+            player.setOnPreparedListener { mp ->
+                if (!disposed) {
+                    durationMs = mp.duration.coerceAtLeast(1)
+                    isPrepared = true
+                }
+            }
+            player.setOnCompletionListener {
+                if (!disposed) {
                     isPlaying = false
                     progress = 0f
                     currentMs = 0
                 }
-            } catch (_: Exception) {
-                playbackError = "Output file is verified, but preview playback is unsupported for this codec on-device."
             }
+            player.setOnErrorListener { _, _, _ ->
+                if (!disposed) {
+                    isPlaying = false
+                    isPrepared = false
+                    playbackError = "Output file is verified, but preview playback is unsupported for this codec on-device."
+                }
+                true
+            }
+            player.setDataSource(context, uri)
+            player.prepareAsync()
+        } catch (_: Exception) {
+            playbackError = "Output file is verified, but preview playback is unsupported for this codec on-device."
         }
-    }
-
-    DisposableEffect(player) {
         onDispose {
+            disposed = true
             try {
                 if (player.isPlaying) player.stop()
                 player.release()
@@ -631,8 +662,8 @@ private fun AudioMiniPlayerCard(
         }
     }
 
-    LaunchedEffect(isPlaying) {
-        while (isPlaying) {
+    LaunchedEffect(isPlaying, isPrepared) {
+        while (isPlaying && isPrepared) {
             try {
                 currentMs = player.currentPosition
                 progress = (currentMs.toFloat() / durationMs.coerceAtLeast(1)).coerceIn(0f, 1f)
@@ -681,8 +712,8 @@ private fun AudioMiniPlayerCard(
                         .minimumInteractiveComponentSize()
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(accent)
-                        .clickable {
+                        .background(if (isPrepared) accent else accent.copy(alpha = 0.45f))
+                        .clickable(enabled = isPrepared) {
                             try {
                                 if (isPlaying) {
                                     player.pause()

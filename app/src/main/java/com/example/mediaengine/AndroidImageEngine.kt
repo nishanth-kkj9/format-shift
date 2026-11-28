@@ -80,7 +80,7 @@ object AndroidImageEngine {
             }
 
             onProgress(58)
-            val transformed = renderTransformed(working, options)
+            val transformed = renderTransformed(working, options, tgt)
             if (transformed !== working) {
                 working.recycle()
                 working = transformed
@@ -152,9 +152,11 @@ object AndroidImageEngine {
         isConstrainedRam: Boolean,
     ): Bitmap {
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        contentResolver.openInputStream(uri)?.use { input ->
+        val boundsStream = contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("Could not open image input stream")
+        boundsStream.use { input ->
             BitmapFactory.decodeStream(input, null, boundsOpts)
-        } ?: throw IllegalStateException("Could not open image input stream")
+        }
 
         val srcW = boundsOpts.outWidth
         val srcH = boundsOpts.outHeight
@@ -225,7 +227,7 @@ object AndroidImageEngine {
         return Bitmap.createBitmap(src, sx, sy, sw, sh)
     }
 
-    private fun renderTransformed(src: Bitmap, options: ImageConversionOptions): Bitmap {
+    private fun renderTransformed(src: Bitmap, options: ImageConversionOptions, targetFormat: String): Bitmap {
         val preset = options.socialPreset
         val isPreset = preset != SocialMediaPreset.CUSTOM && preset.width != null && preset.height != null
 
@@ -272,8 +274,15 @@ object AndroidImageEngine {
         val outBitmap = Bitmap.createBitmap(outWidth.coerceAtLeast(1), outHeight.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         val canvas = Canvas(outBitmap)
 
-        val bgColor = parseColorSafe(options.bgColorHex)
-        canvas.drawColor(bgColor)
+        val supportsAlpha = targetFormat in setOf("png", "webp", "ico", "gif", "svg")
+        if (options.bgColorHex.equals("transparent", ignoreCase = true)) {
+            if (!supportsAlpha) {
+                canvas.drawColor(android.graphics.Color.WHITE)
+            }
+        } else {
+            val bgColor = parseColorSafe(options.bgColorHex)
+            canvas.drawColor(bgColor)
+        }
 
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         val colorMatrix = buildColorMatrix(options)

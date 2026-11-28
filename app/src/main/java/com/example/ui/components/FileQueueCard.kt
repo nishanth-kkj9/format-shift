@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
@@ -45,6 +47,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -117,7 +120,7 @@ fun FileQueueCard(
         TaskState.COMPLETED -> Emerald500.copy(alpha = 0.45f)
         TaskState.FAILED, TaskState.UNSUPPORTED -> Rose500.copy(alpha = 0.45f)
         TaskState.CANCELLED -> Amber500.copy(alpha = 0.45f)
-        TaskState.PREPARING, TaskState.RUNNING -> Indigo400.copy(alpha = 0.6f)
+        TaskState.PREPARING, TaskState.RUNNING -> Indigo400.copy(alpha = 0.65f)
         TaskState.QUEUED -> extra.glassCardBorder
     }
 
@@ -140,245 +143,291 @@ fun FileQueueCard(
         (((item.originalSize - item.convertedSize).toDouble() / item.originalSize) * 100).toInt()
     } else 0
 
-    Column(
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = extra.glassCardBg,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(extra.glassCardBg)
             .border(1.dp, borderColor, RoundedCornerShape(20.dp))
-            .padding(14.dp)
-            .testTag("queue_item_${item.id}"),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .testTag("queue_item_${item.id}")
     ) {
-        // Top Row: Thumbnail + Name + Metadata + Remove button
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (item.category == FileCategory.IMAGE) {
-                AsyncImage(
-                    model = item.sourceUri,
-                    contentDescription = item.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(extra.glassInputBg)
-                        .border(1.dp, extra.glassCardBorder, RoundedCornerShape(12.dp))
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(catColor.copy(alpha = 0.18f))
-                        .border(1.dp, catColor.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(catIcon, contentDescription = null, tint = catColor, modifier = Modifier.size(24.dp))
-                }
-            }
-
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(
-                    text = item.name,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = extra.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    MetaTagPill(".${item.originalExtension.uppercase()}", extra.accentIndigo)
-                    MetaTagPill(item.capabilityDecision.status.label.uppercase(), statusBadgeColor)
-                    MetaTagPill(FormatUtils.formatBytes(item.originalSize), extra.textSecondary)
-
-                    item.dimensions?.let { dims ->
-                        MetaIconPill(Icons.Rounded.Straighten, "${dims.width}×${dims.height} px", Blue400)
-                    }
-                    item.durationMs?.takeIf { it > 0 }?.let { dur ->
-                        MetaIconPill(Icons.Rounded.Schedule, FormatUtils.formatDuration(dur), Amber400)
-                    }
-                    item.lineCount?.let { lines ->
-                        MetaIconPill(Icons.Rounded.Code, "$lines lines", Violet500)
-                    }
-                }
-
-                // Low-RAM / Constrained Device Warning
-                item.capabilityDecision.lowRamWarning?.let { warning ->
-                    Row(
+            // Top Row: Thumbnail + Name + Pipeline Badge + Remove
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (item.category == FileCategory.IMAGE) {
+                    AsyncImage(
+                        model = item.sourceUri,
+                        contentDescription = item.name,
+                        contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Amber500.copy(alpha = 0.12f))
-                            .border(1.dp, Amber500.copy(alpha = 0.3f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            .size(50.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(extra.glassInputBg)
+                            .border(1.dp, extra.glassCardBorder, RoundedCornerShape(12.dp))
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(catColor.copy(alpha = 0.16f))
+                            .border(1.dp, catColor.copy(alpha = 0.30f), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = Amber400, modifier = Modifier.size(14.dp))
-                        Text(
-                            text = warning,
-                            fontSize = 11.sp,
-                            color = Amber400,
-                            lineHeight = 14.sp
-                        )
+                        Icon(catIcon, contentDescription = null, tint = catColor, modifier = Modifier.size(24.dp))
                     }
                 }
 
-                if (isDone && item.convertedSize != null) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = item.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = extra.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
                     FlowRow(
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        // Explicit SRC -> TGT conversion badge
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Indigo500.copy(alpha = 0.15f))
+                                .border(1.dp, Indigo400.copy(alpha = 0.30f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = item.originalExtension.uppercase(),
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = extra.textPrimary
+                            )
+                            if (item.targetFormat.isNotBlank()) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                    contentDescription = null,
+                                    tint = extra.accentIndigo,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = item.targetFormat.uppercase(),
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = extra.accentIndigo
+                                )
+                            }
+                        }
+
+                        MetaTagPill(item.capabilityDecision.status.label.uppercase(), statusBadgeColor)
+                        MetaTagPill(FormatUtils.formatBytes(item.originalSize), extra.textSecondary)
+
+                        item.dimensions?.let { dims ->
+                            MetaIconPill(Icons.Rounded.Straighten, "${dims.width}×${dims.height}", Blue400)
+                        }
+                        item.durationMs?.takeIf { it > 0 }?.let { dur ->
+                            MetaIconPill(Icons.Rounded.Schedule, FormatUtils.formatDuration(dur), Amber400)
+                        }
+                        item.lineCount?.let { lines ->
+                            MetaIconPill(Icons.Rounded.Code, "$lines lines", Violet500)
+                        }
+                    }
+
+                    item.capabilityDecision.lowRamWarning?.let { warning ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Amber500.copy(alpha = 0.12f))
+                                .border(1.dp, Amber500.copy(alpha = 0.3f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = Amber400, modifier = Modifier.size(14.dp))
+                            Text(
+                                text = warning,
+                                fontSize = 11.sp,
+                                color = Amber400,
+                                lineHeight = 14.sp
+                            )
+                        }
+                    }
+
+                    if (isDone && item.convertedSize != null) {
+                        FlowRow(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = Emerald400,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = FormatUtils.formatBytes(item.convertedSize),
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Emerald400
+                                )
+                            }
+                            if (pctSaved > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Emerald500.copy(alpha = 0.2f))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "Saved $pctSaved%",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Emerald400
+                                    )
+                                }
+                            }
+                            item.validationEvidence?.let { ev ->
+                                val badgeColor = if (ev.verified) Indigo400 else Amber400
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(badgeColor.copy(alpha = 0.16f))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (ev.verified) Icons.Rounded.Verified else Icons.Rounded.Info,
+                                        contentDescription = null,
+                                        tint = badgeColor,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Text(
+                                        text = if (ev.verified) ev.formatSignature else "${ev.formatSignature} • Signature",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = badgeColor
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if ((isFailedOrCancelled || isUnsupported) && !item.errorMessage.isNullOrBlank()) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
-                                Icons.Rounded.CheckCircle,
+                                Icons.Rounded.ErrorOutline,
                                 contentDescription = null,
-                                tint = Emerald400,
+                                tint = if (item.state == TaskState.CANCELLED) Amber400 else Rose400,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = FormatUtils.formatBytes(item.convertedSize),
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Emerald400
+                                text = item.errorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (item.state == TaskState.CANCELLED) Amber400 else Rose400,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
                             )
-                        }
-                        if (pctSaved > 0) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Emerald500.copy(alpha = 0.2f))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    text = "Saved $pctSaved%",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Emerald400
-                                )
-                            }
-                        }
-                        item.validationEvidence?.let { ev ->
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Indigo500.copy(alpha = 0.16f))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Icon(Icons.Rounded.Verified, contentDescription = null, tint = Indigo400, modifier = Modifier.size(11.dp))
-                                Text(
-                                    text = ev.formatSignature,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Indigo400
-                                )
-                            }
                         }
                     }
                 }
 
-                if ((isFailedOrCancelled || isUnsupported) && !item.errorMessage.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onRemove)
+                        .testTag("remove_item_${item.id}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = stringResource(R.string.cd_remove_item),
+                        tint = extra.textMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            // Bottom Action Controls — 360dp-safe layout
+            if (!isUnsupported) {
+                HorizontalDivider(color = extra.glassCardBorder, thickness = 1.dp)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            Icons.Rounded.ErrorOutline,
-                            contentDescription = null,
-                            tint = if (item.state == TaskState.CANCELLED) Amber400 else Rose400,
-                            modifier = Modifier.size(14.dp)
+                        FormatSelectorDropdown(
+                            category = item.category,
+                            currentTarget = item.targetFormat,
+                            availableTargets = if (isPresetLocked && "jpg" in item.availableTargets) listOf("jpg") else item.availableTargets,
+                            disabled = isConverting || isPresetLocked,
+                            testTag = "target_dropdown_${item.id}",
+                            onSelect = onTargetFormatChange
                         )
-                        Text(
-                            text = item.errorMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (item.state == TaskState.CANCELLED) Amber400 else Rose400,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
 
-            // Remove button
-            Box(
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = onRemove)
-                    .testTag("remove_item_${item.id}"),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = stringResource(R.string.cd_remove_item),
-                    tint = extra.textMuted,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
-
-        // Bottom Action Controls Row
-        if (!isUnsupported) {
-            HorizontalDivider(color = extra.glassCardBorder, thickness = 1.dp)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                // Target Dropdown + Options Gear
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FormatSelectorDropdown(
-                        category = item.category,
-                        currentTarget = item.targetFormat,
-                        availableTargets = if (isPresetLocked && "jpg" in item.availableTargets) listOf("jpg") else item.availableTargets,
-                        disabled = isConverting || isPresetLocked,
-                        testTag = "target_dropdown_${item.id}",
-                        onSelect = onTargetFormatChange
-                    )
-
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = extra.glassInputBg,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .size(42.dp)
-                            .border(1.dp, extra.glassCardBorder, RoundedCornerShape(12.dp))
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(enabled = !isConverting, onClick = onOpenOptions)
-                            .testTag("options_button_${item.id}")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Tune,
-                                contentDescription = stringResource(R.string.cd_options),
-                                tint = extra.textSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = extra.glassInputBg,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .height(42.dp)
+                                .border(1.dp, extra.glassCardBorder, RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(enabled = !isConverting, onClick = onOpenOptions)
+                                .testTag("options_button_${item.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Tune,
+                                    contentDescription = stringResource(R.string.cd_options),
+                                    tint = extra.textSecondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Options",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = extra.textSecondary
+                                )
+                            }
                         }
                     }
-                }
 
-                // Primary Action Buttons
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
                     when {
                         isFailedOrCancelled && item.capabilityDecision.isRunnable -> {
                             Button(
@@ -419,7 +468,7 @@ fun FileQueueCard(
                         isConverting -> {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -466,104 +515,97 @@ fun FileQueueCard(
                                 }
                             }
                         }
-                        isDone -> {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = extra.glassInputBg,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .size(42.dp)
-                                    .border(1.dp, extra.glassCardBorder, RoundedCornerShape(12.dp))
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable(onClick = onPreview)
-                                    .testTag("preview_button_${item.id}")
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Visibility,
-                                        contentDescription = stringResource(R.string.cd_preview),
-                                        tint = extra.accentIndigo,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
+                    }
+                }
 
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = extra.glassInputBg,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .size(42.dp)
-                                    .border(1.dp, extra.glassCardBorder, RoundedCornerShape(12.dp))
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable(onClick = onShare)
-                                    .testTag("share_button_${item.id}")
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Share,
-                                        contentDescription = stringResource(R.string.cd_share),
-                                        tint = extra.textSecondary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
+                // Dedicated full-width completed actions strip (prevents horizontal squeeze on 360dp phones)
+                AnimatedVisibility(visible = isDone) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = onPreview,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("preview_button_${item.id}")
+                        ) {
+                            Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Preview", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                        }
 
-                            Button(
-                                onClick = onSave,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Emerald500,
-                                    contentColor = Color.White
-                                ),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("save_button_${item.id}")
-                            ) {
-                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Save", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            }
+                        FilledTonalButton(
+                            onClick = onShare,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("share_button_${item.id}")
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Share", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                        }
+
+                        Button(
+                            onClick = onSave,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Emerald500,
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("save_button_${item.id}")
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Save", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
                         }
                     }
                 }
             }
-        }
 
-        // Animated Progress Bar
-        AnimatedVisibility(visible = isConverting) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = item.statusMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = extra.accentIndigo,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = "${item.progress}%",
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = extra.accentIndigo
+            AnimatedVisibility(visible = isConverting) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = item.statusMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = extra.accentIndigo,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "${item.progress}%",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = extra.accentIndigo
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { (item.progress / 100f).coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(7.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                        color = Indigo500,
+                        trackColor = extra.glassInputBg,
                     )
                 }
-                LinearProgressIndicator(
-                    progress = { (item.progress / 100f).coerceIn(0f, 1f) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(7.dp)
-                        .clip(RoundedCornerShape(4.dp)),
-                    color = Indigo500,
-                    trackColor = extra.glassInputBg,
-                )
             }
         }
     }

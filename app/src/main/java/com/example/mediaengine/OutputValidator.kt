@@ -105,8 +105,9 @@ object OutputValidator {
             val activeExtractor = MediaExtractor()
             extractor = activeExtractor
             activeExtractor.setDataSource(file.absolutePath)
-            tracksParsed = true
-            for (index in 0 until activeExtractor.trackCount) {
+            val trackCount = activeExtractor.trackCount
+            tracksParsed = trackCount > 0
+            for (index in 0 until trackCount) {
                 val mime = activeExtractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME).orEmpty()
                 if (mime.startsWith("audio/")) hasAudio = true
             }
@@ -155,12 +156,15 @@ object OutputValidator {
         var tracksParsed = false
         var hasVideo = false
         var hasAudio = false
-        val extractor = MediaExtractor()
+        var extractor: MediaExtractor? = null
         try {
-            extractor.setDataSource(file.absolutePath)
-            tracksParsed = true
-            for (index in 0 until extractor.trackCount) {
-                val mime = extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME).orEmpty()
+            val activeExtractor = MediaExtractor()
+            extractor = activeExtractor
+            activeExtractor.setDataSource(file.absolutePath)
+            val trackCount = activeExtractor.trackCount
+            tracksParsed = trackCount > 0
+            for (index in 0 until trackCount) {
+                val mime = activeExtractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME).orEmpty()
                 if (mime.startsWith("video/")) hasVideo = true
                 if (mime.startsWith("audio/")) hasAudio = true
             }
@@ -169,7 +173,7 @@ object OutputValidator {
         } catch (_: LinkageError) {
             // Host-side test runtimes may not expose native MediaExtractor methods.
         } finally {
-            try { extractor.release() } catch (_: Exception) {}
+            extractor?.let { runCatching { it.release() } }
         }
 
         if (tracksParsed && !hasVideo) {

@@ -100,7 +100,7 @@ object SampleFileGenerator {
     private fun generateSampleJson(dir: File): File {
         val file = File(dir, "sample_dataset.json")
         val json = """[
-  { "id": 1, "name": "FormatShift Pro", "category": "Software", "userCount": 12500, "rating": 4.9, "active": true },
+  { "id": 1, "name": "FormatShift App", "category": "Software", "userCount": 12500, "rating": 4.9, "active": true },
   { "id": 2, "name": "Local Converter", "category": "Engine", "userCount": 8400, "rating": 4.7, "active": true },
   { "id": 3, "name": "Media Toolkit", "category": "Utility", "userCount": 3200, "rating": 4.8, "active": false },
   { "id": 4, "name": "Fast Encoder", "category": "Engine", "userCount": 19800, "rating": 5.0, "active": true }

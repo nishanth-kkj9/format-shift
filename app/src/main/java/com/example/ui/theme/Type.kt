@@ -23,22 +23,22 @@ val FormatShiftTypography = Typography(
     displaySmall = TextStyle(
         fontFamily = DmSansFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 32.sp,
-        lineHeight = 38.sp,
+        fontSize = 30.sp,
+        lineHeight = 36.sp,
         letterSpacing = (-0.5).sp
     ),
     headlineMedium = TextStyle(
         fontFamily = DmSansFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 24.sp,
-        lineHeight = 30.sp,
+        fontSize = 22.sp,
+        lineHeight = 28.sp,
         letterSpacing = (-0.25).sp
     ),
     titleLarge = TextStyle(
         fontFamily = DmSansFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 20.sp,
-        lineHeight = 26.sp,
+        fontSize = 19.sp,
+        lineHeight = 25.sp,
     ),
     titleMedium = TextStyle(
         fontFamily = DmSansFontFamily,
@@ -68,7 +68,7 @@ val FormatShiftTypography = Typography(
         fontFamily = DmSansFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
-        lineHeight = 16.sp,
+        lineHeight = 17.sp,
     ),
     labelLarge = TextStyle(
         fontFamily = DmSansFontFamily,
@@ -80,7 +80,7 @@ val FormatShiftTypography = Typography(
         fontFamily = DmSansFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
-        lineHeight = 14.sp,
+        lineHeight = 15.sp,
     ),
     labelSmall = TextStyle(
         fontFamily = JetBrainsMonoFontFamily,

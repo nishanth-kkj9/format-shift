@@ -21,7 +21,7 @@ class TempCleanupWorker(
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         try {
             val cutoffMs = System.currentTimeMillis() - 12L * 3600L * 1000L
-            val subdirs = listOf("staging", "zips", "samples", "converted")
+            val subdirs = listOf("staging", "zips", "samples", "converted", "shared")
             subdirs.forEach { dirName ->
                 val dir = File(applicationContext.cacheDir, dirName)
                 if (dir.exists() && dir.isDirectory) {

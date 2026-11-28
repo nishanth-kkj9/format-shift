@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,10 +25,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Flip
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Rotate90DegreesCw
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
@@ -65,11 +69,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.core.AudioConversionOptions
 import com.example.core.ConversionItem
 import com.example.core.ConversionOptions
 import com.example.core.ConversionRegistry
+import com.example.core.DataConversionOptions
 import com.example.core.FileCategory
+import com.example.core.ImageConversionOptions
 import com.example.core.SocialMediaPreset
+import com.example.core.VideoConversionOptions
 import com.example.ui.theme.Emerald400
 import com.example.ui.theme.Emerald500
 import com.example.ui.theme.Indigo400
@@ -106,8 +114,10 @@ fun ConversionOptionsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
+                .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Header
@@ -300,6 +310,29 @@ fun ConversionOptionsSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
+                                val isTransparentSelected = imgOpts.bgColorHex.equals("transparent", ignoreCase = true)
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(extra.glassInputBg)
+                                        .border(
+                                            width = if (isTransparentSelected) 3.dp else 1.dp,
+                                            color = if (isTransparentSelected) Indigo400 else extra.glassCardBorder,
+                                            shape = CircleShape
+                                        )
+                                        .clickable { imgOpts = imgOpts.copy(bgColorHex = "transparent") }
+                                        .testTag("bgcolor_Transparent"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Block,
+                                        contentDescription = "Transparent background",
+                                        tint = if (isTransparentSelected) Indigo400 else extra.textMuted,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                                 listOf(
                                     "#0F172A" to "Slate",
                                     "#FFFFFF" to "White",
@@ -325,7 +358,7 @@ fun ConversionOptionsSheet(
                                 }
                                 Spacer(Modifier.weight(1f))
                                 Text(
-                                    text = imgOpts.bgColorHex.uppercase(),
+                                    text = if (isTransparentSelected) "ALPHA" else imgOpts.bgColorHex.uppercase(),
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 12.sp,
                                     color = extra.textSecondary
@@ -700,38 +733,63 @@ fun ConversionOptionsSheet(
             // Footer Buttons
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Text("Cancel", color = extra.textMuted, fontWeight = FontWeight.Bold)
-                }
-                Spacer(Modifier.width(8.dp))
-                Button(
                     onClick = {
-                        onSave(
-                            ConversionOptions(
-                                image = imgOpts,
-                                audio = audioOpts,
-                                video = videoOpts,
-                                data = dataOpts,
-                            )
-                        )
-                        onDismiss()
+                        when (item.category) {
+                            FileCategory.IMAGE -> imgOpts = ImageConversionOptions()
+                            FileCategory.AUDIO -> audioOpts = AudioConversionOptions()
+                            FileCategory.VIDEO -> videoOpts = VideoConversionOptions()
+                            FileCategory.DATA, FileCategory.DOCUMENT -> dataOpts = DataConversionOptions()
+                        }
                     },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Indigo600, contentColor = Color.White),
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .testTag("save_options_button")
+                        .testTag("reset_options_button")
                 ) {
-                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(
+                        Icons.Rounded.RestartAlt,
+                        contentDescription = stringResource(R.string.cd_reset_options),
+                        tint = extra.textMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("Reset", color = extra.textMuted, fontWeight = FontWeight.Bold)
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Text("Cancel", color = extra.textMuted, fontWeight = FontWeight.Bold)
+                    }
                     Spacer(Modifier.width(6.dp))
-                    Text("Save Settings", fontWeight = FontWeight.Bold)
+                    Button(
+                        onClick = {
+                            onSave(
+                                ConversionOptions(
+                                    image = imgOpts,
+                                    audio = audioOpts,
+                                    video = videoOpts,
+                                    data = dataOpts,
+                                )
+                            )
+                            onDismiss()
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Indigo600, contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("save_options_button")
+                    ) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Save Settings", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }

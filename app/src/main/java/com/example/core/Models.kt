@@ -90,7 +90,7 @@ data class ImageConversionOptions(
     val maintainAspectRatio: Boolean = true,
     val maxWidth: Int? = null,
     val maxHeight: Int? = null,
-    val bgColorHex: String = "#0F172A",
+    val bgColorHex: String = "transparent",
     val grayscale: Boolean = false,
     val rotation: Int = 0, // 0, 90, 180, 270
     val flipHorizontal: Boolean = false,
