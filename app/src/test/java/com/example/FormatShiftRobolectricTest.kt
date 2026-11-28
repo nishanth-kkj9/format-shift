@@ -29,6 +29,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -217,16 +218,19 @@ class FormatShiftRobolectricTest {
         return file
     }
     @Test
-    fun audioContainerHeaderWithoutReadableTrackIsMarkedAsLimitedValidation() {
+    fun headerOnlyMp3WithNoReadableTrackIsRejected() {
         val id3File = File(tempDir, "header-only.mp3")
         id3File.writeBytes(byteArrayOf(
             0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00,
             0x00, 0x00
         ) + ByteArray(128))
 
-        val evidence = OutputValidator.validate(id3File, FileCategory.AUDIO, "mp3")
-        assertFalse("An ID3 signature alone must not claim the audio track was verified.", evidence.verified)
-        assertTrue(evidence.detail.contains("signature", ignoreCase = true))
+        try {
+            OutputValidator.validate(id3File, FileCategory.AUDIO, "mp3")
+            fail("An ID3 header without a readable audio track must not be accepted as a conversion.")
+        } catch (expected: IllegalStateException) {
+            assertTrue(expected.message.orEmpty().contains("no readable audio track", ignoreCase = true))
+        }
     }
 
 }
