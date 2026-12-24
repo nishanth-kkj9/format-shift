@@ -39,6 +39,9 @@ class ConversionForegroundService : Service() {
         private val _cancelRequests = MutableSharedFlow<String>(extraBufferCapacity = 4)
         val cancelRequests: SharedFlow<String> = _cancelRequests.asSharedFlow()
 
+        private val _serviceErrors = MutableSharedFlow<String>(extraBufferCapacity = 4)
+        val serviceErrors: SharedFlow<String> = _serviceErrors.asSharedFlow()
+
         fun ensureNotificationChannel(context: Context) {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
             if (manager.getNotificationChannel(CHANNEL_ID) == null) {
@@ -54,7 +57,7 @@ class ConversionForegroundService : Service() {
             }
         }
 
-        fun startOrUpdate(context: Context, title: String, detail: String, progress: Int) {
+        fun startOrUpdate(context: Context, title: String, detail: String, progress: Int): Boolean {
             ensureNotificationChannel(context)
             val intent = Intent(context, ConversionForegroundService::class.java).apply {
                 action = ACTION_START_OR_UPDATE
@@ -62,14 +65,17 @@ class ConversionForegroundService : Service() {
                 putExtra(EXTRA_DETAIL, detail)
                 putExtra(EXTRA_PROGRESS, progress.coerceIn(0, 100))
             }
-            try {
+            return try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(intent)
                 } else {
                     context.startService(intent)
                 }
-            } catch (_: Exception) {
-                // Background launch restriction on edge states: fail softly without crashing queue
+                true
+            } catch (e: Exception) {
+                val detailMsg = e.message?.take(120)?.let { " ($it)" } ?: ""
+                _serviceErrors.tryEmit("Background progress notification unavailable$detailMsg")
+                false
             }
         }
 
@@ -98,14 +104,20 @@ class ConversionForegroundService : Service() {
                 val detail = intent?.getStringExtra(EXTRA_DETAIL) ?: "Processing on-device..."
                 val progress = intent?.getIntExtra(EXTRA_PROGRESS, 0) ?: 0
                 val notification = buildNotification(title, detail, progress)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-                    startForeground(
-                        NOTIFICATION_ID,
-                        notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
-                    )
-                } else {
-                    startForeground(NOTIFICATION_ID, notification)
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                        startForeground(
+                            NOTIFICATION_ID,
+                            notification,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
+                        )
+                    } else {
+                        startForeground(NOTIFICATION_ID, notification)
+                    }
+                } catch (e: Exception) {
+                    val detailMsg = e.message?.take(120)?.let { " ($it)" } ?: ""
+                    _serviceErrors.tryEmit("Could not keep foreground conversion notification active$detailMsg")
+                    stopSelf()
                 }
             }
         }

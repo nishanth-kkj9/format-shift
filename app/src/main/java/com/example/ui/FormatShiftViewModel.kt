@@ -151,6 +151,16 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
                 cancelAllActiveConversions(reason)
             }
         }
+        viewModelScope.launch {
+            var lastServiceErrorMs = 0L
+            ConversionForegroundService.serviceErrors.collect { msg ->
+                val now = System.currentTimeMillis()
+                if (now - lastServiceErrorMs > 10_000L) {
+                    lastServiceErrorMs = now
+                    _toastEvent.tryEmit(msg)
+                }
+            }
+        }
         refreshCacheSize()
     }
 
@@ -193,11 +203,13 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch { prefsRepo.setMaxHeavyConcurrency(limit) }
     }
 
+    private val tempCacheDirs = listOf("staging", "zips", "converted", "shared", "exports")
+
     fun refreshCacheSize() {
         val app = getApplication<Application>()
         viewModelScope.launch(Dispatchers.IO) {
-            val dirs = listOf("converted", "shared", "exports").map { File(app.cacheDir, it) }
-            val total = dirs.sumOf { dir ->
+            val total = tempCacheDirs.sumOf { name ->
+                val dir = File(app.cacheDir, name)
                 if (!dir.exists()) 0L else dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
             }
             _cacheSizeBytes.value = total
@@ -209,7 +221,7 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
         val protectedPaths = _queue.value.mapNotNull { it.convertedFilePath }.toSet()
         viewModelScope.launch(Dispatchers.IO) {
             var freedBytes = 0L
-            listOf("converted", "shared", "exports").forEach { name ->
+            tempCacheDirs.forEach { name ->
                 val dir = File(app.cacheDir, name)
                 if (dir.exists()) {
                     dir.walkBottomUp().forEach { file ->
@@ -220,7 +232,7 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
                     }
                 }
             }
-            val remaining = listOf("converted", "shared", "exports").sumOf { name ->
+            val remaining = tempCacheDirs.sumOf { name ->
                 val dir = File(app.cacheDir, name)
                 if (!dir.exists()) 0L else dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
             }
@@ -283,9 +295,21 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
             }
         }
 
-        if (uris.isNotEmpty()) {
+        val safeUris = uris
+            .filter { uri ->
+                val scheme = uri.scheme?.lowercase()
+                scheme == "content" || scheme == "file"
+            }
+        if (safeUris.isNotEmpty()) {
+            val maxItems = 50
+            val bounded = if (safeUris.size > maxItems) {
+                _toastEvent.tryEmit("Imported first $maxItems files from share intent")
+                safeUris.take(maxItems)
+            } else {
+                safeUris
+            }
             _incomingShareNavigate.tryEmit(Unit)
-            addUris(uris.toList())
+            addUris(bounded)
             return
         }
 

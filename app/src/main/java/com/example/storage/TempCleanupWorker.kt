@@ -20,13 +20,24 @@ class TempCleanupWorker(
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         try {
+            val protectedPaths = runCatching {
+                FormatShiftDatabase.getInstance(applicationContext)
+                    .formatShiftDao()
+                    .getInterruptedTasks()
+                    .mapNotNull { it.tempOutputPath }
+                    .toSet()
+            }.getOrDefault(emptySet())
+
             val cutoffMs = System.currentTimeMillis() - 12L * 3600L * 1000L
-            val subdirs = listOf("staging", "zips", "converted", "shared")
+            val subdirs = listOf("staging", "zips", "converted", "shared", "exports")
             subdirs.forEach { dirName ->
                 val dir = File(applicationContext.cacheDir, dirName)
                 if (dir.exists() && dir.isDirectory) {
                     dir.listFiles()?.forEach { file ->
-                        if (file.isFile && file.lastModified() < cutoffMs) {
+                        if (file.isFile &&
+                            file.absolutePath !in protectedPaths &&
+                            file.lastModified() < cutoffMs
+                        ) {
                             file.delete()
                         }
                     }

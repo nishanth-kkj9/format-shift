@@ -340,7 +340,7 @@ $html
             is JsonPrimitive -> value.content
             else -> compactJson.encodeToString(JsonElement.serializer(), value)
         }
-        val guarded = if (Regex("^[=+\\-@\\t\\r]").containsMatchIn(strVal) && !strVal.startsWith("\"")) {
+        val guarded = if (Regex("^[\\s\\x00-\\x1F]*[=+\\-@]").containsMatchIn(strVal) && !strVal.startsWith("\"")) {
             "'$strVal"
         } else {
             strVal
@@ -602,11 +602,12 @@ ${body.toString().trimEnd()}
 
     private fun sanitizeUrl(url: String): String {
         val trimmed = url.trim()
-        if (!Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(trimmed)) {
+        val normalized = trimmed.replace(Regex("[\\s\\x00-\\x1F]+"), "")
+        if (!Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(normalized)) {
             return trimmed
         }
         return try {
-            val scheme = URI(trimmed).scheme?.lowercase()
+            val scheme = URI(normalized).scheme?.lowercase()
             if (scheme in setOf("http", "https", "mailto")) trimmed else "#"
         } catch (_: Exception) {
             "#"

@@ -1,54 +1,43 @@
 # FormatShift Android — Runtime Capability Matrix
 
-The registry contains **216 source/target contract pairs and 6 explicit exclusions**. A contract pair is not a promise that every phone can execute it. Runtime availability is determined independently by `CapabilityPlanner`, Android codec discovery, and (when installed) the actual FFmpegKitNext encoder/decoder lists.
+The live Kotlin registry (`ConversionRegistry.kt`) defines **126 source/target contract pairs and 3 explicit exclusions** across the five supported categories:
 
-## Base APK (no FFmpegKitNext artifact)
+- **Images:** 8 sources (`png`, `jpg`, `jpeg`, `webp`, `gif`, `bmp`, `ico`, `svg`) × 8 targets − 1 exclusion (`svg -> svg`) = **63 pairs**
+- **Audio:** 6 sources (`mp3`, `wav`, `ogg`, `aac`, `m4a`, `flac`) × 3 targets (`wav`, `m4a`, `aac`) = **18 pairs**
+- **Video:** 4 sources (`mp4`, `mov`, `webm`, `mkv`) × 5 targets (`mp4`, `gif`, `m4a`, `aac`, `wav`) = **20 pairs**
+- **Data:** 3 sources (`json`, `csv`, `tsv`) × 5 targets (`json`, `csv`, `tsv`, `xml`, `yaml`) = **15 pairs**
+- **Documents:** 4 sources (`txt`, `md`, `html`, `htm`) × 3 targets (`txt`, `md`, `html`) − 2 exclusions (`html -> md`, `htm -> md`) = **10 pairs**
 
-| Area | Runtime path | Status / limitations |
+Additional Android container aliases accepted during detection: `heic`/`heif` (images), `3gp`/`amr` (audio), and `3gp` (video).
+
+> A contract pair is **not** a guarantee that every phone can run it. Runtime availability is determined by `CapabilityPlanner`, Android platform codec discovery (`DeviceCodecProbe`), device RAM/storage limits, and `OutputValidator`.
+
+## Explicit exclusions (3 pairs)
+
+| Source | Target | Reason |
 | --- | --- | --- |
-| JSON / CSV / TSV / XML / YAML | Pure Kotlin | Available offline. Input parsing has documented size/depth limits; validate complex CSV/YAML/XML data before production use. |
-| TXT / Markdown / HTML | Pure Kotlin | Available offline. The Markdown and HTML processors implement a supported subset, not every web-standard feature. |
-| PNG / JPG / JPEG / WEBP / BMP / ICO | Android bitmap engine | Available through Android platform decoding/encoding, subject to memory and source decode support. |
-| Raster image -> GIF | Android bitmap/GIF writer | Produces a **single-frame GIF** from a bitmap conversion; it does not preserve animation from an animated source GIF. |
-| Raster image -> SVG | Android image engine | Embeds a PNG in an SVG wrapper. This is **not vector tracing**. |
-| SVG input -> PNG / JPG / JPEG / WEBP / SVG | AndroidSVG | Offline renderer. External URLs and scripts are not loaded; SVG filters and other unsupported features may render differently. |
-| AVIF input/output | Android platform / optional FFmpegKitNext | API 31+ and device decoder support affect platform decoding. AVIF encoding requires the optional local FFmpegKitNext AV1 encoder. |
-| Audio -> WAV / AAC / M4A | MediaCodec / Media3 | Beta, dependent on the device's audio decoder/encoder and media-container support. Requires physical-device testing. |
-| Video -> MP4 / audio extraction / GIF | Media3 / MediaCodec | Beta and device dependent. MP4 via Media3 is advertised only when the required platform encoders are present. |
-| MOV / WebM / MKV / AVI and MP3 / OGG / FLAC | Not generally available | The base app must mark these unavailable unless a compatible local FFmpeg capability is detected. |
+| `svg` | `svg` | Omitted to avoid wrapping vector markup inside a raster SVG wrapper. |
+| `html` | `md` | Excluded because no arbitrary HTML-to-Markdown parser is enabled. |
+| `htm` | `md` | Excluded because no arbitrary HTML-to-Markdown parser is enabled. |
 
-## Optional local FFmpegKitNext profile
+## Runtime engine paths (base native Android APK)
 
-Build with `scripts/build-ffmpegkit-next.sh`, then enable the generated local Maven repository with `-PwithFfmpegKitNext=true`. The default native build target is **arm64-v8a**; x86_64 can be added for emulator testing.
+FFmpegKitNext is **not** wired into the base APK conversion router. All conversions use on-device Android or pure Kotlin engines.
 
-The pinned FFmpegKitNext v9.0.2 profile enables the LGPL-default FFmpeg build plus these optional libraries:
-
-- LAME for `libmp3lame` MP3 output.
-- libvorbis for OGG/Vorbis output.
-- Opus for `libopus` audio.
-- libvpx for VP8/VP9 video in WebM.
-- libaom for AV1/AVIF encoding.
-- dav1d for AV1 decoding.
-
-The planner checks the relevant codec names. Merely including the AAR does not unlock every format. The FFmpeg adapter supplies explicit container/muxer choices and never substitutes MP4 data under a MOV or WebM extension.
-
-| Output family | Required runtime encoders / muxer |
-| --- | --- |
-| MP3 | `libmp3lame` |
-| OGG | `libvorbis` |
-| FLAC | `flac` |
-| AAC / M4A / WAV | FFmpeg built-in `aac` / `pcm_s16le`, or the platform engine where applicable |
-| MP4 / MOV / MKV | FFmpeg built-in `mpeg4` + `aac` and the matching muxer |
-| AVI | FFmpeg built-in `mpeg4`, `libmp3lame`, and AVI muxer |
-| WebM | `libvpx-vp9` (or `libvpx`) + `libopus` and WebM muxer |
-| AVIF | `libaom-av1` + AVIF muxer |
-| Video -> GIF | FFmpeg's built-in GIF encoder when the source container requires FFmpeg demuxing |
-
-The selected profile intentionally does not enable GPL libraries such as x264, x265, xvidcore, rubberband, or vid.stab. FFmpegKitNext's upstream and third-party license resources must be retained with any distributed optional build; see [Third-party notices](THIRD_PARTY_NOTICES.md) and [FFmpegKitNext build instructions](FFMPEGKITNEXT.md).
+| Area | Runtime engine | Status / honest limitations |
+| --- | --- | --- |
+| JSON / CSV / TSV -> JSON / CSV / TSV / XML / YAML | Pure Kotlin (`DataDocumentConverter`) | Offline. Bounded 10M-character streaming read, nesting depth cap (64), CSV formula-injection guard (including leading whitespace/control chars), and XXE-safe XML validation. XML and YAML are **output-only**. |
+| TXT / MD / HTML -> TXT / MD / HTML | Pure Kotlin (`DataDocumentConverter`) | Offline. Markdown and HTML implement a safe supported subset with URL scheme sanitization. `html/htm -> md` is excluded. |
+| PNG / JPG / JPEG / WEBP / BMP / ICO | Android Image Engine | Bounds-checked decode, EXIF orientation normalization, rotate/flip/crop/resize, color adjustments, optional target max file-size (KB) compression for JPG/WEBP, white compositing for alpha-to-JPEG. |
+| Raster image -> GIF | Android Image Engine (`GifEncoder`) | Produces a **single-frame GIF**; does not preserve animation from animated sources. |
+| Raster image -> SVG | Android Image Engine | Embeds PNG content inside an SVG wrapper. This is **not vector tracing**. |
+| SVG input -> PNG / JPG / JPEG / WEBP / BMP / ICO / GIF | AndroidSVG (`SvgAdapter`) | Strictly offline renderer; scripts and external references are rejected. |
+| Audio -> WAV / M4A / AAC | Media3 / MediaCodec | Device-dependent (`DeviceCodecProbe`). Output MP3/OGG/FLAC encoding is **not** enabled in the base APK. |
+| Video -> MP4 / GIF / M4A / AAC / WAV | Media3 / MediaCodec | Device-dependent. Output MOV/WebM/MKV/AVI encoding is **not** enabled in the base APK. |
+| PDF | Not supported | Explicitly excluded from the conversion contract. |
 
 ## Validation and device testing
 
-- `ValidationEvidence.verified=true` means the platform parser inspected the expected media track(s). When only a container signature can be checked, the app records `verified=false` and explicitly describes that weaker evidence.
-- JVM/Robolectric tests cover deterministic conversion logic and capability decisions. They do not prove hardware MediaCodec behavior.
-- **Required before release:** test the APK on a physical Vivo V2069 (Android 11) for SAF file access, image memory use, audio/video playback/encoding, foreground service/cancellation, and long-running conversion behavior.
-- Verify the final APK's native ELF LOAD segment alignment and APK zip alignment after the optional FFmpeg AAR has been integrated. Do not infer 16 KB compatibility from NDK version or build flags alone.
+- `ValidationEvidence.verified = true` means container signature **and** structural/track checks passed (including mute-track mismatch detection for muted video outputs and well-formed XML parsing).
+- JVM/Robolectric unit tests validate deterministic conversion logic, security guards, registry counts, and ViewModel/storage flows. They **do not** prove hardware `MediaCodec` compatibility across physical devices.
+- Physical-device testing across representative Android 8–16 hardware remains required before claiming broad device compatibility.

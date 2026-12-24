@@ -6,7 +6,11 @@ import android.media.MediaFormat
 import com.example.core.FileCategory
 import com.example.core.ValidationEvidence
 import kotlinx.serialization.json.Json
+import org.xml.sax.InputSource
 import java.io.File
+import java.io.StringReader
+import javax.xml.XMLConstants
+import javax.xml.parsers.DocumentBuilderFactory
 
 /**
  * Checks each converted output before a task can be marked COMPLETED.
@@ -184,31 +188,38 @@ object OutputValidator {
             throw IllegalStateException("Validation failed: converted .$tgt contains no readable video track.")
         }
 
+        val muteMismatch = !expectAudioTrack && hasAudio
         val detail = if (tracksParsed && hasVideo) {
-            val audioNote = if (!expectAudioTrack && hasAudio) {
-                "audio track present although mute was requested"
-            } else if (hasAudio) {
-                "video + audio tracks"
-            } else {
-                "video-only stream"
+            val audioNote = when {
+                muteMismatch -> "warning: audio track present although mute was requested"
+                hasAudio -> "video + audio tracks"
+                else -> "video-only stream"
             }
             "Verified .$tgt container and $audioNote (" + file.length() + " bytes)"
         } else {
             "Container signature verified; video/audio-track inspection is unavailable on this runtime (" + file.length() + " bytes)"
         }
         return ValidationEvidence(
-            verified = tracksParsed && hasVideo,
+            verified = tracksParsed && hasVideo && !muteMismatch,
             formatSignature = tgt.uppercase(),
             detail = detail
         )
     }
 
     private fun validateTextual(file: File, tgt: String): ValidationEvidence {
-        val text = file.readText(Charsets.UTF_8)
+        val text = file.bufferedReader(Charsets.UTF_8).use { reader ->
+            ConversionRouter.readTextBounded(
+                reader,
+                com.example.documentengine.DataDocumentConverter.MAX_TEXT_CHARS
+            )
+        }
         when (tgt) {
             "json" -> Json.parseToJsonElement(text)
-            "xml" -> if (!text.trimStart().startsWith("<?xml")) {
-                throw IllegalStateException("Validation failed: XML header missing.")
+            "xml" -> {
+                if (!text.trimStart().startsWith("<?xml")) {
+                    throw IllegalStateException("Validation failed: XML header missing.")
+                }
+                validateXmlWellFormed(text)
             }
             "html" -> if (!text.contains("<html", ignoreCase = true)) {
                 throw IllegalStateException("Validation failed: HTML root element missing.")
@@ -219,5 +230,21 @@ object OutputValidator {
             formatSignature = tgt.uppercase(),
             detail = "Verified ${tgt.uppercase()} output (${file.length()} bytes)"
         )
+    }
+
+    private fun validateXmlWellFormed(xml: String) {
+        val factory = DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = false
+            isXIncludeAware = false
+            isExpandEntityReferences = false
+            runCatching { setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true) }
+            runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+            runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+            runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+            runCatching { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
+            runCatching { setAttribute("http://javax.xml.XMLConstants/property/accessExternalDTD", "") }
+            runCatching { setAttribute("http://javax.xml.XMLConstants/property/accessExternalSchema", "") }
+        }
+        factory.newDocumentBuilder().parse(InputSource(StringReader(xml)))
     }
 }

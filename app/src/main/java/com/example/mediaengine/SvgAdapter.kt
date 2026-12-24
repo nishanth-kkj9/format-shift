@@ -40,7 +40,7 @@ object SvgAdapter {
         requestedMaxDim: Int? = null,
     ): Bitmap {
         val bytes = contentResolver.openInputStream(sourceUri)?.use { input ->
-            val buf = input.readNBytes(MAX_SVG_BYTES + 1)
+            val buf = readUpToBytes(input, MAX_SVG_BYTES + 1)
             if (buf.size > MAX_SVG_BYTES) {
                 throw IllegalArgumentException("SVG file exceeds the 4 MB safety limit.")
             }
@@ -48,6 +48,19 @@ object SvgAdapter {
         } ?: throw IllegalStateException("Could not open SVG input stream")
 
         return renderBytesToBitmap(bytes, isConstrainedRam, requestedMaxDim)
+    }
+
+    internal fun readUpToBytes(input: java.io.InputStream, maxBytes: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream(minOf(maxBytes, 16 * 1024))
+        val chunk = ByteArray(8 * 1024)
+        var remaining = maxBytes
+        while (remaining > 0) {
+            val read = input.read(chunk, 0, minOf(chunk.size, remaining))
+            if (read == -1) break
+            out.write(chunk, 0, read)
+            remaining -= read
+        }
+        return out.toByteArray()
     }
 
     fun renderBytesToBitmap(

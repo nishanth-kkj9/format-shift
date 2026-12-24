@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Allow-list user UI preferences only; databases, task journals, and cache paths are implicitly excluded. -->
+    <include domain="file" path="datastore/formatshift_prefs.preferences_pb" />
+</full-backup-content>

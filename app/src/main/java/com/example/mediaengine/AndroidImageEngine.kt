@@ -258,8 +258,9 @@ object AndroidImageEngine {
     }
 
     private fun decodeIcoFallback(contentResolver: ContentResolver, uri: Uri): Bitmap {
-        val bytes = contentResolver.openInputStream(uri)?.use { it.readNBytes(8 * 1024 * 1024) }
-            ?: throw IllegalStateException("Could not open ICO file")
+        val bytes = contentResolver.openInputStream(uri)?.use {
+            SvgAdapter.readUpToBytes(it, 8 * 1024 * 1024)
+        } ?: throw IllegalStateException("Could not open ICO file")
         if (bytes.size < 22) {
             throw IllegalStateException("Invalid ICO file")
         }

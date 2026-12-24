@@ -59,8 +59,8 @@ object ConversionRouter {
             EngineType.PURE_KOTLIN -> {
                 onStage(10, "Reading UTF-8 text stream...")
                 val sourceText = withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(sourceUri)?.bufferedReader(Charsets.UTF_8)?.use {
-                        it.readText()
+                    context.contentResolver.openInputStream(sourceUri)?.bufferedReader(Charsets.UTF_8)?.use { reader ->
+                        readTextBounded(reader, DataDocumentConverter.MAX_TEXT_CHARS)
                     } ?: throw IllegalStateException("Could not open source text stream (permission may have expired)")
                 }
                 val res = withContext(Dispatchers.IO) {
@@ -95,7 +95,7 @@ object ConversionRouter {
                         onProgress = { pct ->
                             val stage = when {
                                 pct < 30 -> "Bounds-checked image decode..."
-                                pct < 75 -> "Applying transforms & stripping EXIF..."
+                                pct < 75 -> "Applying image transforms..."
                                 else -> "Encoding ${targetExt.uppercase()} output..."
                             }
                             onStage(pct, stage)
@@ -151,5 +151,19 @@ object ConversionRouter {
 
             EngineType.UNSUPPORTED -> throw UnsupportedOperationException(decision.reason)
         }
+    }
+
+    internal fun readTextBounded(reader: java.io.Reader, maxChars: Int): String {
+        val sb = StringBuilder()
+        val buf = CharArray(8 * 1024)
+        while (true) {
+            val read = reader.read(buf)
+            if (read == -1) break
+            if (sb.length + read > maxChars) {
+                throw IllegalArgumentException("Text file exceeds the ${maxChars / 1_000_000}M character on-device safety limit.")
+            }
+            sb.append(buf, 0, read)
+        }
+        return sb.toString()
     }
 }

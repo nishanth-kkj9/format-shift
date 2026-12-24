@@ -13,3 +13,4 @@
 # Optional FFmpegKitNext source build and generated local Maven artifacts
 /.ffmpegkit-build/
 /app/local-maven/
+.kotlin/

@@ -24,7 +24,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Storage
@@ -303,7 +303,7 @@ fun HistoryTabScreen(
                                                     .testTag("open_history_${entry.id}")
                                             ) {
                                                 Icon(
-                                                    Icons.Rounded.OpenInNew,
+                                                    Icons.AutoMirrored.Rounded.OpenInNew,
                                                     contentDescription = "Open ${entry.convertedName}",
                                                     modifier = Modifier.size(18.dp)
                                                 )

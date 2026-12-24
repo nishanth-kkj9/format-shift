@@ -28,6 +28,7 @@ import com.example.storage.FormatShiftDatabase
 import com.example.storage.HistoryRepository
 import com.example.storage.ZipExporter
 import com.example.ui.FormatShiftViewModel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -510,5 +511,102 @@ class FormatShiftRobolectricTest {
         vm.restoreRemovedItem(added, 0)
         assertEquals(1, vm.queue.value.size)
         assertEquals(added.id, vm.queue.value.first().id)
+    }
+
+    @Test
+    fun conversionRouter_readTextBounded_stopsAtSafetyLimit() {
+        val ok = com.example.mediaengine.ConversionRouter.readTextBounded(java.io.StringReader("hello"), 10)
+        assertEquals("hello", ok)
+
+        val tooBig = runCatching {
+            com.example.mediaengine.ConversionRouter.readTextBounded(java.io.StringReader("0123456789ABCDEF"), 8)
+        }
+        assertTrue(tooBig.isFailure)
+    }
+
+    @Test
+    fun dataDocumentConverter_guardsLeadingWhitespaceFormulaAndObfuscatedUrls() {
+        val json = kotlinx.serialization.json.Json.parseToJsonElement("""[{"expr":"  =SUM(A1:A2)"}]""")
+        val csv = com.example.documentengine.DataDocumentConverter.jsonToCsv(json)
+        assertTrue("Expected formula prefix quote guard for leading spaces: $csv", csv.contains("'  =SUM(A1:A2)"))
+
+        val html = com.example.documentengine.DataDocumentConverter.markdownToHtml("[click](java\tscript:alert(1))")
+        assertFalse("Obfuscated javascript: scheme must be neutralized: $html", html.contains("script:alert"))
+        assertTrue(html.contains("href=\"#\""))
+    }
+
+    @Test
+    fun outputValidator_validatesWellFormedXmlAndRejectsMalformedOrDtdXml() {
+        val validXml = File(tempDir, "valid.xml").apply {
+            writeText("""<?xml version="1.0" encoding="UTF-8"?><root><item>ok</item></root>""", Charsets.UTF_8)
+        }
+        val ev = OutputValidator.validate(validXml, FileCategory.DATA, "xml")
+        assertTrue(ev.verified)
+
+        val brokenXml = File(tempDir, "broken.xml").apply {
+            writeText("""<?xml version="1.0" encoding="UTF-8"?><root><unclosed></root>""", Charsets.UTF_8)
+        }
+        assertTrue(runCatching { OutputValidator.validate(brokenXml, FileCategory.DATA, "xml") }.isFailure)
+
+        val dtdXml = File(tempDir, "dtd.xml").apply {
+            writeText(
+                """<?xml version="1.0"?><!DOCTYPE root [<!ENTITY xxe "bad">]><root>&xxe;</root>""",
+                Charsets.UTF_8
+            )
+        }
+        assertTrue(runCatching { OutputValidator.validate(dtdXml, FileCategory.DATA, "xml") }.isFailure)
+    }
+
+    @Test
+    fun viewModel_handleIncomingIntent_rejectsNonContentOrFileSchemes() {
+        val app = context.applicationContext as Application
+        val vm = FormatShiftViewModel(app)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        val httpIntent = Intent(Intent.ACTION_VIEW).apply {
+            data = Uri.parse("https://example.com/untrusted.png")
+            type = "image/png"
+        }
+        vm.handleIncomingIntent(httpIntent)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("Non-local URI schemes must be rejected", vm.queue.value.isEmpty())
+    }
+
+    @Test
+    fun conversionForegroundService_reportsStartFailureWithoutCrashing() = runTest {
+        val failingContext = object : android.content.ContextWrapper(context) {
+            override fun startForegroundService(service: Intent?): android.content.ComponentName? {
+                throw IllegalStateException("Background start restricted")
+            }
+
+            override fun startService(service: Intent?): android.content.ComponentName? {
+                throw IllegalStateException("Background start restricted")
+            }
+        }
+        val errors = mutableListOf<String>()
+        val job = backgroundScope.launch(kotlinx.coroutines.Dispatchers.Unconfined) {
+            com.example.service.ConversionForegroundService.serviceErrors.collect { errors.add(it) }
+        }
+        try {
+            val started = com.example.service.ConversionForegroundService.startOrUpdate(
+                context = failingContext,
+                title = "Converting",
+                detail = "test",
+                progress = 20,
+            )
+            assertFalse(started)
+            assertTrue("Expected serviceErrors emission on start failure", errors.isNotEmpty())
+        } finally {
+            job.cancel()
+        }
+    }
+
+    @Test
+    fun outputValidator_rejectsMalformedJsonAndHtmlMissingRoot() {
+        val badJson = File(tempDir, "bad.json").apply { writeText("{not valid json", Charsets.UTF_8) }
+        assertTrue(runCatching { OutputValidator.validate(badJson, FileCategory.DATA, "json") }.isFailure)
+
+        val badHtml = File(tempDir, "bad.html").apply { writeText("plain text only", Charsets.UTF_8) }
+        assertTrue(runCatching { OutputValidator.validate(badHtml, FileCategory.DOCUMENT, "html") }.isFailure)
     }
 }

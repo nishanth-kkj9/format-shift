@@ -31,4 +31,19 @@ class ZipPolicyTest {
         val names = listOf("pic.jpg", "pic.jpg", "pic.jpg").map { ZipPolicy.uniqueEntryName(it, used) }
         assertEquals(listOf("pic.jpg", "pic_1.jpg", "pic_2.jpg"), names)
     }
+
+    @Test
+    fun zipPolicy_sanitizesTraversalAndUnsafeNames() {
+        assertEquals("passwd", ZipPolicy.sanitizeEntryName("/etc/passwd"))
+        assertEquals("secret.txt", ZipPolicy.sanitizeEntryName("../../secret.txt"))
+        assertEquals("evil.exe", ZipPolicy.sanitizeEntryName("C:\\Windows\\system32\\evil.exe"))
+        assertEquals("bad_name.png", ZipPolicy.sanitizeEntryName("dir/bad\u0000:name.png"))
+        assertEquals("converted_file", ZipPolicy.sanitizeEntryName("../.."))
+        assertEquals("converted_file", ZipPolicy.sanitizeEntryName("   "))
+
+        val used = mutableSetOf<String>()
+        val deduped = listOf("../a/photo.png", "../../b/photo.png", "/photo.png")
+            .map { ZipPolicy.uniqueEntryName(it, used) }
+        assertEquals(listOf("photo.png", "photo_1.png", "photo_2.png"), deduped)
+    }
 }
