@@ -8,15 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,38 +21,46 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Transform
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Transform
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,66 +72,69 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.ConversionItem
 import com.example.core.FileCategory
+import com.example.core.ImageConversionOptions
 import com.example.ui.components.BatchBar
+import com.example.ui.components.CompactQueueAddBar
 import com.example.ui.components.ConversionOptionsSheet
-import com.example.ui.components.DropzoneCard
 import com.example.ui.components.FileQueueCard
 import com.example.ui.components.HeaderBar
 import com.example.ui.components.HistoryTabScreen
 import com.example.ui.components.PreviewDialog
 import com.example.ui.components.QueueCategoryFilterStrip
+import com.example.ui.components.SettingsScreen
 import com.example.ui.components.ToolsTabScreen
-import com.example.ui.theme.Amber400
-import com.example.ui.theme.Amber500
-import com.example.ui.theme.Blue400
-import com.example.ui.theme.Emerald400
-import com.example.ui.theme.Indigo400
-import com.example.ui.theme.Indigo500
-import com.example.ui.theme.Indigo600
-import com.example.ui.theme.JetBrainsMonoFontFamily
-import com.example.ui.theme.LocalFormatShiftColors
-import com.example.ui.theme.Rose400
-import com.example.ui.theme.Violet500
-import kotlinx.coroutines.delay
+import com.example.ui.components.WorkflowHomeSection
+import com.example.ui.theme.LocalSemanticColors
 import kotlinx.coroutines.launch
-import kotlin.math.sin
-import kotlin.random.Random
 
 private enum class AppDestination(
     val label: String,
+    val title: String,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
     val testTag: String,
 ) {
-    CONVERT("Convert", Icons.Rounded.Transform, Icons.Outlined.Transform, "nav_convert"),
-    HISTORY("History", Icons.Rounded.History, Icons.Outlined.History, "nav_history"),
-    TOOLS("Formats", Icons.AutoMirrored.Rounded.MenuBook, Icons.AutoMirrored.Outlined.MenuBook, "nav_tools"),
+    CONVERT("Convert", "FormatShift", Icons.Rounded.Transform, Icons.Outlined.Transform, "nav_convert"),
+    HISTORY("History", "History", Icons.Rounded.History, Icons.Outlined.History, "nav_history"),
+    TOOLS("Formats", "Formats", Icons.AutoMirrored.Rounded.MenuBook, Icons.AutoMirrored.Outlined.MenuBook, "nav_tools"),
 }
 
+private data class PendingPickerPreset(
+    val targetFormat: String? = null,
+    val imageOptions: ImageConversionOptions? = null,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FormatShiftScreen(viewModel: FormatShiftViewModel) {
-    val extra = LocalFormatShiftColors.current
+fun FormatShiftScreen(
+    viewModel: FormatShiftViewModel,
+    resolvedDarkTheme: Boolean = false,
+) {
+    val semantic = LocalSemanticColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     val queue by viewModel.queue.collectAsStateWithLifecycle()
     val history by viewModel.history.collectAsStateWithLifecycle()
-    val isDark by viewModel.isDarkTheme.collectAsStateWithLifecycle()
+    val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+    val dynamicColorEnabled by viewModel.dynamicColorEnabled.collectAsStateWithLifecycle()
+    val autoSaveToFolder by viewModel.autoSaveToFolder.collectAsStateWithLifecycle()
+    val outputNameTemplate by viewModel.outputNameTemplate.collectAsStateWithLifecycle()
+    val maxHeavyConcurrency by viewModel.maxHeavyConcurrency.collectAsStateWithLifecycle()
+    val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
+    val defaultSaveFolderUri by viewModel.defaultSaveFolderUri.collectAsStateWithLifecycle()
+    val defaultSaveFolderName by viewModel.defaultSaveFolderName.collectAsStateWithLifecycle()
     val selectedCategory by viewModel.selectedCategory.collectAsStateWithLifecycle()
     val interruptedNotice by viewModel.interruptedNotice.collectAsStateWithLifecycle()
     val zipExportState by viewModel.zipExportState.collectAsStateWithLifecycle()
@@ -139,19 +142,17 @@ fun FormatShiftScreen(viewModel: FormatShiftViewModel) {
     val auditMatrix by viewModel.auditMatrix.collectAsStateWithLifecycle()
 
     var activeDestination by rememberSaveable { mutableStateOf(AppDestination.CONVERT) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
 
-    // Modal state for focused per-item editing & inspection
     var optionsItem by remember { mutableStateOf<ConversionItem?>(null) }
     var previewItem by remember { mutableStateOf<ConversionItem?>(null) }
-
-    // Pending save-file state for SAF CreateDocument
     var pendingSaveSourcePath by remember { mutableStateOf<String?>(null) }
+    var pendingPreset by remember { mutableStateOf<PendingPickerPreset?>(null) }
 
-    // Optional Android 13+ notification permission state (never blocks conversions)
     var askedNotificationPermission by remember { mutableStateOf(false) }
     var pendingNotificationAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
-    BackHandler(enabled = activeDestination != AppDestination.CONVERT) {
+    BackHandler(enabled = !showSettings && activeDestination != AppDestination.CONVERT) {
         activeDestination = AppDestination.CONVERT
     }
 
@@ -179,43 +180,47 @@ fun FormatShiftScreen(viewModel: FormatShiftViewModel) {
         action()
     }
 
-    var showConfetti by remember { mutableStateOf(false) }
-
     LaunchedEffect(Unit) {
-        viewModel.toastEvent.collect { msg ->
-            snackbarHostState.showSnackbar(msg)
+        viewModel.toastEvent.collect { msg -> snackbarHostState.showSnackbar(msg) }
+    }
+    LaunchedEffect(Unit) {
+        viewModel.batchCompletedCelebration.collect { count ->
+            snackbarHostState.showSnackbar("Converted $count file${if (count == 1) "" else "s"} offline")
         }
     }
-
-    LaunchedEffect(Unit) {
-        viewModel.batchCompletedCelebration.collect {
-            showConfetti = true
-            delay(2200)
-            showConfetti = false
-        }
-    }
-
     LaunchedEffect(Unit) {
         viewModel.incomingShareNavigate.collect {
+            showSettings = false
             activeDestination = AppDestination.CONVERT
         }
     }
 
-    // Zero-permission Android Photo/Video Picker
     val pickVisualMediaLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris: List<Uri> ->
-        if (uris.isNotEmpty()) viewModel.addUris(uris)
+        val preset = pendingPreset
+        pendingPreset = null
+        if (uris.isNotEmpty()) {
+            viewModel.addUris(uris, preset?.targetFormat, preset?.imageOptions)
+        }
     }
 
-    // Zero-permission Android Storage Access Framework Document Picker
     val pickDocumentsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris: List<Uri> ->
-        if (uris.isNotEmpty()) viewModel.addUris(uris)
+        val preset = pendingPreset
+        pendingPreset = null
+        if (uris.isNotEmpty()) {
+            viewModel.addUris(uris, preset?.targetFormat, preset?.imageOptions)
+        }
     }
 
-    // SAF CreateDocument for saving converted files or batch ZIP
+    val pickSaveFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri: Uri? ->
+        if (treeUri != null) viewModel.setDefaultSaveFolder(treeUri)
+    }
+
     val saveDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("*/*")
     ) { destUri: Uri? ->
@@ -231,52 +236,73 @@ fun FormatShiftScreen(viewModel: FormatShiftViewModel) {
         }
     }
 
-    val countsByCategory = remember(queue) {
-        queue.groupingBy { it.category }.eachCount()
+    fun launchSaveForFile(path: String, name: String, mime: String) {
+        if (defaultSaveFolderUri != null) {
+            viewModel.saveToDefaultFolder(
+                sourcePath = path,
+                fileName = name,
+                mimeType = mime,
+                onPermissionMissing = {
+                    pendingSaveSourcePath = path
+                    saveDocumentLauncher.launch(name)
+                }
+            )
+        } else {
+            pendingSaveSourcePath = path
+            saveDocumentLauncher.launch(name)
+        }
     }
+
+    fun removeWithUndo(item: ConversionItem) {
+        val originalIndex = queue.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+        viewModel.removeItem(item.id, deleteUnreferencedFile = false)
+        scope.launch {
+            val result = snackbarHostState.showSnackbar(
+                message = "Removed ${item.name}",
+                actionLabel = "Undo",
+                duration = SnackbarDuration.Short,
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                viewModel.restoreRemovedItem(item, originalIndex)
+            }
+        }
+    }
+
+    if (showSettings) {
+        SettingsScreen(
+            themeMode = themeMode,
+            dynamicColorEnabled = dynamicColorEnabled,
+            saveFolderName = defaultSaveFolderName,
+            autoSaveToFolder = autoSaveToFolder,
+            outputNameTemplate = outputNameTemplate,
+            maxHeavyConcurrency = maxHeavyConcurrency,
+            cacheSizeBytes = cacheSizeBytes,
+            onBack = { showSettings = false },
+            onRefreshCacheSize = viewModel::refreshCacheSize,
+            onSelectThemeMode = viewModel::setThemeMode,
+            onToggleDynamicColor = viewModel::setDynamicColorEnabled,
+            onPickSaveFolder = { pickSaveFolderLauncher.launch(defaultSaveFolderUri) },
+            onClearSaveFolder = { viewModel.setDefaultSaveFolder(null) },
+            onToggleAutoSave = viewModel::setAutoSaveToFolder,
+            onSelectOutputTemplate = viewModel::setOutputNameTemplate,
+            onSelectConcurrency = viewModel::setMaxHeavyConcurrency,
+            onClearTempCache = viewModel::clearTempCache,
+        )
+        return
+    }
+
+    val countsByCategory = remember(queue) { queue.groupingBy { it.category }.eachCount() }
     val filteredQueue = remember(queue, selectedCategory) {
         if (selectedCategory == null) queue else queue.filter { it.category == selectedCategory }
     }
 
-    val headerSubtitle = when (activeDestination) {
-        AppDestination.CONVERT -> "On-Device Media & Data Engine"
-        AppDestination.HISTORY -> "Local Conversion Journal"
-        AppDestination.TOOLS -> "Formats, Matrix & Recipes"
-    }
-
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(extra.scaffoldBg)
-            .drawBehind {
-                val w = size.width
-                val h = size.height
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(extra.orbIndigo, Color.Transparent),
-                        center = Offset(w * 0.16f, h * 0.14f),
-                        radius = w * 0.65f
-                    ),
-                    radius = w * 0.65f,
-                    center = Offset(w * 0.16f, h * 0.14f)
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(extra.orbViolet, Color.Transparent),
-                        center = Offset(w * 0.85f, h * 0.82f),
-                        radius = w * 0.65f
-                    ),
-                    radius = w * 0.65f,
-                    center = Offset(w * 0.85f, h * 0.82f)
-                )
-            }
-    ) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavigationRail = maxWidth >= 600.dp
 
         Row(modifier = Modifier.fillMaxSize()) {
             if (useNavigationRail) {
                 NavigationRail(
-                    containerColor = extra.navBarBg,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier.fillMaxHeight()
                 ) {
                     Spacer(Modifier.height(16.dp))
@@ -289,21 +315,9 @@ fun FormatShiftScreen(viewModel: FormatShiftViewModel) {
                                 activeDestination = dest
                             },
                             icon = {
-                                DestinationIcon(
-                                    destination = dest,
-                                    selected = selected,
-                                    queueCount = queue.size,
-                                    historyCount = history.size
-                                )
+                                DestinationIcon(dest, selected, queue.size, history.size)
                             },
-                            label = { Text(dest.label, fontWeight = FontWeight.SemiBold, fontSize = 11.sp) },
-                            colors = NavigationRailItemDefaults.colors(
-                                selectedIconColor = Indigo400,
-                                selectedTextColor = extra.accentIndigo,
-                                indicatorColor = Indigo500.copy(alpha = 0.2f),
-                                unselectedIconColor = extra.textMuted,
-                                unselectedTextColor = extra.textMuted,
-                            ),
+                            label = { Text(dest.label) },
                             modifier = Modifier.testTag(dest.testTag)
                         )
                     }
@@ -311,36 +325,58 @@ fun FormatShiftScreen(viewModel: FormatShiftViewModel) {
             }
 
             Scaffold(
-                modifier = Modifier.weight(1f),
-                containerColor = Color.Transparent,
-                contentWindowInsets = WindowInsets.navigationBars,
+                modifier = Modifier
+                    .weight(1f)
+                    .nestedScroll(scrollBehavior.nestedScrollConnection),
+                containerColor = MaterialTheme.colorScheme.background,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 topBar = {
                     HeaderBar(
-                        isDark = isDark,
-                        onToggleTheme = viewModel::toggleTheme,
-                        subtitle = headerSubtitle,
-                        ffmpegReady = deviceCapabilities.ffmpegAvailable,
+                        title = activeDestination.title,
+                        hasSaveFolder = defaultSaveFolderUri != null,
+                        scrollBehavior = scrollBehavior,
+                        onPickSaveFolder = { pickSaveFolderLauncher.launch(defaultSaveFolderUri) },
+                        onOpenSettings = { showSettings = true },
                     )
                 },
+                floatingActionButton = {
+                    if (activeDestination == AppDestination.CONVERT && queue.isEmpty()) {
+                        ExtendedFloatingActionButton(
+                            onClick = {
+                                pendingPreset = null
+                                pickDocumentsLauncher.launch(arrayOf("*/*"))
+                            },
+                            icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                            text = { Text("Add files") },
+                            modifier = Modifier.testTag("fab_add_files"),
+                        )
+                    }
+                },
                 bottomBar = {
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .let { if (useNavigationRail) it.navigationBarsPadding() else it }
+                    ) {
                         if (activeDestination == AppDestination.CONVERT) {
-                            Box(
-                                modifier = Modifier.fillMaxWidth(),
-                                contentAlignment = Alignment.Center
-                            ) {
+                            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                                 BatchBar(
                                     items = queue,
                                     zipExportState = zipExportState,
+                                    hasDefaultSaveFolder = defaultSaveFolderUri != null,
                                     onConvertAll = {
                                         val hasMedia = queue.any {
                                             it.category in setOf(FileCategory.IMAGE, FileCategory.AUDIO, FileCategory.VIDEO)
                                         }
-                                        runWithOptionalNotificationPermission(hasMedia) {
-                                            viewModel.convertAll()
-                                        }
+                                        runWithOptionalNotificationPermission(hasMedia) { viewModel.convertAll() }
                                     },
+                                    onSaveAllToFolder = {
+                                        viewModel.saveAllCompletedToDefaultFolder(
+                                            onFolderMissing = { pickSaveFolderLauncher.launch(null) }
+                                        )
+                                    },
+                                    onShareAll = { viewModel.shareAllCompleted(context) },
                                     onDownloadZip = {
                                         viewModel.startBatchZipExport { zipFile ->
                                             pendingSaveSourcePath = zipFile.absolutePath
@@ -356,10 +392,7 @@ fun FormatShiftScreen(viewModel: FormatShiftViewModel) {
                         }
 
                         if (!useNavigationRail) {
-                            NavigationBar(
-                                containerColor = extra.navBarBg,
-                                tonalElevation = 0.dp,
-                            ) {
+                            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                                 AppDestination.entries.forEach { dest ->
                                     val selected = activeDestination == dest
                                     NavigationBarItem(
@@ -369,21 +402,9 @@ fun FormatShiftScreen(viewModel: FormatShiftViewModel) {
                                             activeDestination = dest
                                         },
                                         icon = {
-                                            DestinationIcon(
-                                                destination = dest,
-                                                selected = selected,
-                                                queueCount = queue.size,
-                                                historyCount = history.size
-                                            )
+                                            DestinationIcon(dest, selected, queue.size, history.size)
                                         },
-                                        label = { Text(dest.label, fontWeight = FontWeight.SemiBold, fontSize = 11.sp) },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = Indigo400,
-                                            selectedTextColor = extra.accentIndigo,
-                                            indicatorColor = Indigo500.copy(alpha = 0.2f),
-                                            unselectedIconColor = extra.textMuted,
-                                            unselectedTextColor = extra.textMuted,
-                                        ),
+                                        label = { Text(dest.label) },
                                         modifier = Modifier.testTag(dest.testTag)
                                     )
                                 }
@@ -398,74 +419,135 @@ fun FormatShiftScreen(viewModel: FormatShiftViewModel) {
                         .padding(innerPadding),
                     contentAlignment = Alignment.TopCenter
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .widthIn(max = 840.dp)
-                    ) {
+                    Box(modifier = Modifier.fillMaxSize().widthIn(max = 840.dp)) {
                         when (activeDestination) {
                             AppDestination.CONVERT -> {
                                 LazyColumn(
                                     modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                                    contentPadding = PaddingValues(
+                                        start = 16.dp,
+                                        end = 16.dp,
+                                        top = 12.dp,
+                                        bottom = if (queue.isEmpty()) 88.dp else 16.dp,
+                                    ),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     interruptedNotice?.let { notice ->
                                         item(key = "interrupted_notice") {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(14.dp))
-                                                    .background(Amber500.copy(alpha = 0.14f))
-                                                    .border(1.dp, Amber500.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                                                    .padding(12.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                            ) {
-                                                Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = Amber400)
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        text = "${notice.count} previous conversion${if (notice.count == 1) "" else "s"} interrupted before completion",
-                                                        style = MaterialTheme.typography.labelLarge,
-                                                        color = Amber400
-                                                    )
-                                                    Text(
-                                                        text = "Partial temp files cleaned: ${notice.fileNames.joinToString(", ")}. Re-pick files to retry.",
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = extra.textSecondary
-                                                    )
-                                                }
-                                                Box(
-                                                    modifier = Modifier
-                                                        .minimumInteractiveComponentSize()
-                                                        .size(36.dp)
-                                                        .clip(RoundedCornerShape(8.dp))
-                                                        .clickable(onClick = viewModel::dismissInterruptedNotice),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Icon(Icons.Rounded.Close, contentDescription = "Dismiss", tint = extra.textMuted, modifier = Modifier.size(16.dp))
-                                                }
-                                            }
+                                            InterruptedBanner(
+                                                count = notice.count,
+                                                fileNames = notice.fileNames,
+                                                warningContainer = semantic.warningContainer,
+                                                onWarningContainer = semantic.onWarningContainer,
+                                                onDismiss = viewModel::dismissInterruptedNotice,
+                                            )
                                         }
                                     }
 
-                                    item(key = "dropzone") {
-                                        DropzoneCard(
-                                            compact = queue.isNotEmpty(),
-                                            ffmpegReady = deviceCapabilities.ffmpegAvailable,
-                                            onPickMedia = {
-                                                pickVisualMediaLauncher.launch(
-                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                                                )
-                                            },
-                                            onPickDocuments = {
-                                                pickDocumentsLauncher.launch(arrayOf("*/*"))
-                                            },
-                                            onAddSample = viewModel::addSampleFile,
-                                        )
-                                    }
+                                    if (queue.isEmpty()) {
+                                        item(key = "workflow_home") {
+                                            WorkflowHomeSection(
+                                                saveFolderName = defaultSaveFolderName,
+                                                recentHistory = remember(history) { history.take(3) },
+                                                onCompressToWebp = {
+                                                    pendingPreset = PendingPickerPreset(
+                                                        targetFormat = "webp",
+                                                        imageOptions = ImageConversionOptions(quality = 78, maxWidth = 1920, maxHeight = 1920),
+                                                    )
+                                                    pickVisualMediaLauncher.launch(
+                                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                    )
+                                                },
+                                                onPhotosToJpg = {
+                                                    pendingPreset = PendingPickerPreset(
+                                                        targetFormat = "jpg",
+                                                        imageOptions = ImageConversionOptions(quality = 85),
+                                                    )
+                                                    pickVisualMediaLauncher.launch(
+                                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                    )
+                                                },
+                                                onVideoToGif = {
+                                                    pendingPreset = PendingPickerPreset(targetFormat = "gif")
+                                                    pickVisualMediaLauncher.launch(
+                                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                                    )
+                                                },
+                                                onExtractAudio = {
+                                                    pendingPreset = PendingPickerPreset(targetFormat = "m4a")
+                                                    pickVisualMediaLauncher.launch(
+                                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                                    )
+                                                },
+                                                onPickMedia = {
+                                                    pendingPreset = null
+                                                    pickVisualMediaLauncher.launch(
+                                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                                    )
+                                                },
+                                                onPickAudio = {
+                                                    pendingPreset = null
+                                                    pickDocumentsLauncher.launch(arrayOf("audio/*"))
+                                                },
+                                                onPickDocsAndData = {
+                                                    pendingPreset = null
+                                                    pickDocumentsLauncher.launch(
+                                                        arrayOf("text/*", "application/json", "application/xml", "text/csv", "text/tab-separated-values")
+                                                    )
+                                                },
+                                                onPickDocuments = {
+                                                    pendingPreset = null
+                                                    pickDocumentsLauncher.launch(arrayOf("*/*"))
+                                                },
+                                                onPickSaveFolder = { pickSaveFolderLauncher.launch(defaultSaveFolderUri) },
+                                                onClearSaveFolder = { viewModel.setDefaultSaveFolder(null) },
+                                                onOpenHistoryTab = { activeDestination = AppDestination.HISTORY },
+                                                onOpenHistoryItem = { entry ->
+                                                    entry.sessionFilePath?.let { path ->
+                                                        viewModel.openConvertedFile(context, path, entry.convertedMime ?: "*/*")
+                                                    }
+                                                },
+                                                onShareHistoryItem = { entry ->
+                                                    entry.sessionFilePath?.let { path ->
+                                                        viewModel.shareConvertedFile(context, path, entry.convertedMime ?: "*/*", "Share ${entry.convertedName}")
+                                                    }
+                                                },
+                                                onSaveHistoryItem = { entry ->
+                                                    entry.sessionFilePath?.let { path ->
+                                                        launchSaveForFile(path, entry.convertedName, entry.convertedMime ?: "*/*")
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    } else {
+                                        item(key = "compact_intake") {
+                                            CompactQueueAddBar(
+                                                saveFolderName = defaultSaveFolderName,
+                                                onPickMedia = {
+                                                    pendingPreset = null
+                                                    pickVisualMediaLauncher.launch(
+                                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                                    )
+                                                },
+                                                onPickAudio = {
+                                                    pendingPreset = null
+                                                    pickDocumentsLauncher.launch(arrayOf("audio/*"))
+                                                },
+                                                onPickDocsAndData = {
+                                                    pendingPreset = null
+                                                    pickDocumentsLauncher.launch(
+                                                        arrayOf("text/*", "application/json", "application/xml", "text/csv", "text/tab-separated-values")
+                                                    )
+                                                },
+                                                onPickDocuments = {
+                                                    pendingPreset = null
+                                                    pickDocumentsLauncher.launch(arrayOf("*/*"))
+                                                },
+                                                onPickSaveFolder = { pickSaveFolderLauncher.launch(defaultSaveFolderUri) },
+                                                onClearSaveFolder = { viewModel.setDefaultSaveFolder(null) },
+                                            )
+                                        }
 
-                                    if (queue.isNotEmpty()) {
                                         item(key = "category_filter") {
                                             QueueCategoryFilterStrip(
                                                 selectedCategory = selectedCategory,
@@ -474,87 +556,96 @@ fun FormatShiftScreen(viewModel: FormatShiftViewModel) {
                                                 onSelectCategory = viewModel::selectCategory
                                             )
                                         }
-                                    }
 
-                                    if (filteredQueue.isNotEmpty()) {
-                                        item(key = "queue_header") {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                Text(
-                                                    text = "Conversion Queue",
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    color = extra.textPrimary
-                                                )
-                                                Box(
-                                                    modifier = Modifier
-                                                        .clip(CircleShape)
-                                                        .background(extra.glassCardBg)
-                                                        .border(1.dp, extra.glassCardBorder, CircleShape)
-                                                        .padding(horizontal = 10.dp, vertical = 3.dp)
+                                        if (filteredQueue.isNotEmpty()) {
+                                            item(key = "queue_header") {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
                                                 ) {
                                                     Text(
+                                                        text = "Queue (swipe to remove)",
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                    Text(
                                                         text = "${filteredQueue.size} ${if (filteredQueue.size == 1) "file" else "files"}",
-                                                        fontFamily = JetBrainsMonoFontFamily,
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = extra.accentIndigo
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        color = MaterialTheme.colorScheme.primary
                                                     )
                                                 }
                                             }
-                                        }
 
-                                        items(filteredQueue, key = { it.id }) { item ->
-                                            val isHeavy = item.category in setOf(FileCategory.IMAGE, FileCategory.AUDIO, FileCategory.VIDEO)
-                                            FileQueueCard(
-                                                item = item,
-                                                onTargetFormatChange = { fmt -> viewModel.updateTargetFormat(item.id, fmt) },
-                                                onOpenOptions = { optionsItem = item },
-                                                onConvert = {
-                                                    runWithOptionalNotificationPermission(isHeavy) {
-                                                        viewModel.convertSingle(item.id)
+                                            itemsIndexed(filteredQueue, key = { _, it -> it.id }) { _, item ->
+                                                val isHeavy = item.category in setOf(FileCategory.IMAGE, FileCategory.AUDIO, FileCategory.VIDEO)
+                                                val dismissState = rememberSwipeToDismissBoxState(
+                                                    confirmValueChange = { value ->
+                                                        if (value != SwipeToDismissBoxValue.Settled && !item.state.isActive) {
+                                                            removeWithUndo(item)
+                                                            true
+                                                        } else false
                                                     }
-                                                },
-                                                onRetry = {
-                                                    runWithOptionalNotificationPermission(isHeavy) {
-                                                        viewModel.retryItem(item.id)
-                                                    }
-                                                },
-                                                onCancel = { viewModel.cancelConversion(item.id) },
-                                                onPreview = { previewItem = item },
-                                                onSave = {
-                                                    val path = item.convertedFilePath
-                                                    val name = item.convertedName
-                                                    if (path != null && name != null) {
-                                                        pendingSaveSourcePath = path
-                                                        saveDocumentLauncher.launch(name)
-                                                    }
-                                                },
-                                                onShare = {
-                                                    val path = item.convertedFilePath
-                                                    val mime = item.convertedMime ?: "*/*"
-                                                    if (path != null) {
-                                                        viewModel.shareConvertedFile(context, path, mime, "Share ${item.convertedName ?: item.name}")
-                                                    }
-                                                },
-                                                onRemove = { viewModel.removeItem(item.id) }
-                                            )
-                                        }
-                                    } else if (queue.isNotEmpty() && selectedCategory != null) {
-                                        item(key = "empty_filter") {
-                                            Column(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(vertical = 24.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally
-                                            ) {
-                                                Text(
-                                                    text = "No ${selectedCategory?.displayLabel} files in queue.",
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = extra.textMuted
                                                 )
+                                                SwipeToDismissBox(
+                                                    state = dismissState,
+                                                    enableDismissFromStartToEnd = !item.state.isActive,
+                                                    enableDismissFromEndToStart = !item.state.isActive,
+                                                    backgroundContent = {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .fillMaxSize()
+                                                                .clip(MaterialTheme.shapes.large)
+                                                                .background(MaterialTheme.colorScheme.errorContainer)
+                                                                .padding(horizontal = 20.dp),
+                                                            contentAlignment = if (dismissState.dismissDirection == SwipeToDismissBoxValue.StartToEnd) {
+                                                                Alignment.CenterStart
+                                                            } else Alignment.CenterEnd,
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                                contentDescription = "Remove",
+                                                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                                            )
+                                                        }
+                                                    },
+                                                ) {
+                                                    FileQueueCard(
+                                                        item = item,
+                                                        onTargetFormatChange = { fmt -> viewModel.updateTargetFormat(item.id, fmt) },
+                                                        onOpenOptions = { optionsItem = item },
+                                                        onConvert = {
+                                                            runWithOptionalNotificationPermission(isHeavy) {
+                                                                viewModel.convertSingle(item.id)
+                                                            }
+                                                        },
+                                                        onRetry = {
+                                                            runWithOptionalNotificationPermission(isHeavy) {
+                                                                viewModel.retryItem(item.id)
+                                                            }
+                                                        },
+                                                        onCancel = { viewModel.cancelConversion(item.id) },
+                                                        onPreview = { previewItem = item },
+                                                        onOpenWith = {
+                                                            item.convertedFilePath?.let { path ->
+                                                                viewModel.openConvertedFile(context, path, item.convertedMime ?: "*/*")
+                                                            }
+                                                        },
+                                                        onSave = {
+                                                            val path = item.convertedFilePath
+                                                            val name = item.convertedName
+                                                            if (path != null && name != null) {
+                                                                launchSaveForFile(path, name, item.convertedMime ?: "*/*")
+                                                            }
+                                                        },
+                                                        onShare = {
+                                                            item.convertedFilePath?.let { path ->
+                                                                viewModel.shareConvertedFile(context, path, item.convertedMime ?: "*/*", "Share ${item.convertedName ?: item.name}")
+                                                            }
+                                                        },
+                                                        onRemove = { removeWithUndo(item) },
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -565,47 +656,34 @@ fun FormatShiftScreen(viewModel: FormatShiftViewModel) {
                                 HistoryTabScreen(
                                     history = history,
                                     onClearHistory = viewModel::clearHistory,
+                                    onOpenHistoryItem = { entry ->
+                                        entry.sessionFilePath?.let { path ->
+                                            viewModel.openConvertedFile(context, path, entry.convertedMime ?: "*/*")
+                                        }
+                                    },
                                     onSaveHistoryItem = { entry ->
                                         entry.sessionFilePath?.let { path ->
-                                            pendingSaveSourcePath = path
-                                            saveDocumentLauncher.launch(entry.convertedName)
+                                            launchSaveForFile(path, entry.convertedName, entry.convertedMime ?: "*/*")
                                         }
                                     },
                                     onShareHistoryItem = { entry ->
                                         entry.sessionFilePath?.let { path ->
-                                            viewModel.shareConvertedFile(
-                                                context = context,
-                                                filePath = path,
-                                                mimeType = entry.convertedMime ?: "*/*",
-                                                title = "Share ${entry.convertedName}"
-                                            )
+                                            viewModel.shareConvertedFile(context, path, entry.convertedMime ?: "*/*", "Share ${entry.convertedName}")
                                         }
                                     }
                                 )
                             }
 
                             AppDestination.TOOLS -> {
-                                val first = queue.firstOrNull()
                                 ToolsTabScreen(
                                     deviceCapabilities = deviceCapabilities,
                                     auditMatrix = auditMatrix,
-                                    initialCategory = first?.category ?: FileCategory.IMAGE,
-                                    initialSource = first?.originalExtension ?: "png",
-                                    initialTarget = first?.targetFormat ?: "jpg",
                                 )
                             }
                         }
                     }
                 }
             }
-        }
-
-        AnimatedVisibility(
-            visible = showConfetti,
-            enter = fadeIn(),
-            exit = fadeOut()
-        ) {
-            ConfettiBurstOverlay()
         }
     }
 
@@ -633,18 +711,55 @@ fun FormatShiftScreen(viewModel: FormatShiftViewModel) {
                 val path = currentItem.convertedFilePath
                 val name = currentItem.convertedName
                 if (path != null && name != null) {
-                    pendingSaveSourcePath = path
-                    saveDocumentLauncher.launch(name)
+                    launchSaveForFile(path, name, currentItem.convertedMime ?: "*/*")
                 }
             },
             onShare = {
-                val path = currentItem.convertedFilePath
-                val mime = currentItem.convertedMime ?: "*/*"
-                if (path != null) {
-                    viewModel.shareConvertedFile(context, path, mime, "Share ${currentItem.convertedName ?: currentItem.name}")
+                currentItem.convertedFilePath?.let { path ->
+                    viewModel.shareConvertedFile(context, path, currentItem.convertedMime ?: "*/*", "Share ${currentItem.convertedName ?: currentItem.name}")
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun InterruptedBanner(
+    count: Int,
+    fileNames: List<String>,
+    warningContainer: androidx.compose.ui.graphics.Color,
+    onWarningContainer: androidx.compose.ui.graphics.Color,
+    onDismiss: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = warningContainer,
+        contentColor = onWarningContainer,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(Icons.Rounded.WarningAmber, contentDescription = null)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "$count previous conversion${if (count == 1) "" else "s"} interrupted",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    text = "Partial temp files cleaned: ${fileNames.joinToString(", ")}. Re-pick files to retry.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) {
+                Icon(Icons.Rounded.Close, contentDescription = "Dismiss")
+            }
+        }
     }
 }
 
@@ -664,51 +779,12 @@ private fun DestinationIcon(
     if (count > 0) {
         BadgedBox(
             badge = {
-                Badge(
-                    containerColor = Indigo600,
-                    contentColor = Color.White
-                ) {
-                    Text(if (count > 99) "99+" else count.toString(), fontSize = 9.sp)
-                }
+                Badge { Text(if (count > 99) "99+" else count.toString()) }
             }
         ) {
             Icon(icon, contentDescription = null)
         }
     } else {
         Icon(icon, contentDescription = null)
-    }
-}
-
-@Composable
-private fun ConfettiBurstOverlay() {
-    val particles = remember {
-        val colors = listOf(Indigo400, Emerald400, Amber400, Rose400, Blue400, Violet500)
-        List(45) {
-            Triple(
-                Random.nextFloat(),
-                Random.nextFloat() * 0.4f + 0.2f,
-                colors[it % colors.size]
-            )
-        }
-    }
-    val progress = remember { androidx.compose.animation.core.Animatable(0f) }
-    LaunchedEffect(Unit) {
-        progress.animateTo(1f, animationSpec = tween(2000, easing = LinearEasing))
-    }
-
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        val t = progress.value
-        particles.forEachIndexed { idx, (startX, speed, color) ->
-            val angle = (idx * 37) % 360
-            val drift = sin(Math.toRadians(angle.toDouble())).toFloat() * 140f * t
-            val x = startX * size.width + drift
-            val y = (size.height * 0.35f) + (speed * size.height * t * 1.1f)
-            val alpha = (1f - t).coerceIn(0f, 1f)
-            drawCircle(
-                color = color.copy(alpha = alpha),
-                radius = 7f,
-                center = Offset(x, y)
-            )
-        }
     }
 }

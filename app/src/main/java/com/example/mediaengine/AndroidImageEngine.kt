@@ -63,7 +63,7 @@ object AndroidImageEngine {
         } else {
             // Read EXIF orientation safely before decoding pixels
             exifOrientation = readExifOrientationSafe(contentResolver, sourceUri)
-            decoded = decodeBoundsFirst(contentResolver, sourceUri, options, isConstrainedRam)
+            decoded = decodeBoundsFirst(contentResolver, sourceUri, sourceFormat, options, isConstrainedRam)
         }
 
         onProgress(35)
@@ -91,10 +91,13 @@ object AndroidImageEngine {
 
             when (tgt) {
                 "jpg", "jpeg" -> {
-                    FileOutputStream(outputFile).use { fos ->
-                        val ok = working.compress(Bitmap.CompressFormat.JPEG, options.quality.coerceIn(10, 100), fos)
-                        if (!ok) throw IllegalStateException("JPEG compression returned false")
-                    }
+                    writeCompressedWithOptionalBudget(
+                        bitmap = working,
+                        format = Bitmap.CompressFormat.JPEG,
+                        initialQuality = options.quality.coerceIn(10, 100),
+                        maxFileSizeKb = options.maxFileSizeKb,
+                        outputFile = outputFile,
+                    )
                 }
                 "png" -> {
                     FileOutputStream(outputFile).use { fos ->
@@ -109,10 +112,13 @@ object AndroidImageEngine {
                         @Suppress("DEPRECATION")
                         Bitmap.CompressFormat.WEBP
                     }
-                    FileOutputStream(outputFile).use { fos ->
-                        val ok = working.compress(format, options.quality.coerceIn(10, 100), fos)
-                        if (!ok) throw IllegalStateException("WebP compression returned false")
-                    }
+                    writeCompressedWithOptionalBudget(
+                        bitmap = working,
+                        format = format,
+                        initialQuality = options.quality.coerceIn(10, 100),
+                        maxFileSizeKb = options.maxFileSizeKb,
+                        outputFile = outputFile,
+                    )
                 }
                 "bmp" -> writeBmp(working, outputFile)
                 "ico" -> writeIco(working, outputFile)
@@ -132,6 +138,58 @@ object AndroidImageEngine {
         }
     }
 
+    /**
+     * Compresses [bitmap] with optional target file-size ceiling using binary search over quality 10..maxQuality.
+     * Falls back to quality 10 if even the lowest setting exceeds the requested KB budget.
+     */
+    private fun writeCompressedWithOptionalBudget(
+        bitmap: Bitmap,
+        format: Bitmap.CompressFormat,
+        initialQuality: Int,
+        maxFileSizeKb: Int?,
+        outputFile: File,
+    ) {
+        val budgetBytes = maxFileSizeKb?.takeIf { it > 0 }?.toLong()?.times(1024L)
+        if (budgetBytes == null) {
+            FileOutputStream(outputFile).use { fos ->
+                val ok = bitmap.compress(format, initialQuality, fos)
+                if (!ok) throw IllegalStateException("Image compression returned false")
+            }
+            return
+        }
+
+        val buffer = ByteArrayOutputStream()
+        fun encodeAt(q: Int): ByteArray {
+            buffer.reset()
+            val ok = bitmap.compress(format, q.coerceIn(10, 100), buffer)
+            if (!ok) throw IllegalStateException("Image compression returned false")
+            return buffer.toByteArray()
+        }
+
+        val topBytes = encodeAt(initialQuality)
+        if (topBytes.size <= budgetBytes) {
+            outputFile.writeBytes(topBytes)
+            return
+        }
+
+        var low = 10
+        var high = (initialQuality - 1).coerceAtLeast(10)
+        var bestBytes: ByteArray? = null
+
+        while (low <= high) {
+            val mid = (low + high) / 2
+            val candidate = encodeAt(mid)
+            if (candidate.size <= budgetBytes) {
+                bestBytes = candidate
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+
+        outputFile.writeBytes(bestBytes ?: encodeAt(10))
+    }
+
     private fun readExifOrientationSafe(contentResolver: ContentResolver, uri: Uri): Int {
         return try {
             contentResolver.openInputStream(uri)?.use { stream ->
@@ -148,6 +206,7 @@ object AndroidImageEngine {
     private fun decodeBoundsFirst(
         contentResolver: ContentResolver,
         uri: Uri,
+        sourceFormat: String,
         options: ImageConversionOptions,
         isConstrainedRam: Boolean,
     ): Bitmap {
@@ -161,6 +220,9 @@ object AndroidImageEngine {
         val srcW = boundsOpts.outWidth
         val srcH = boundsOpts.outHeight
         if (srcW <= 0 || srcH <= 0) {
+            if (sourceFormat.equals("ico", ignoreCase = true)) {
+                return decodeIcoFallback(contentResolver, uri)
+            }
             throw IllegalStateException("Could not decode image bounds (corrupt or unsupported raster image)")
         }
 
@@ -188,7 +250,78 @@ object AndroidImageEngine {
         }
         return contentResolver.openInputStream(uri)?.use { input ->
             BitmapFactory.decodeStream(input, null, decodeOpts)
-        } ?: throw IllegalStateException("Could not decode image pixels")
+        } ?: if (sourceFormat.equals("ico", ignoreCase = true)) {
+            decodeIcoFallback(contentResolver, uri)
+        } else {
+            throw IllegalStateException("Could not decode image pixels")
+        }
+    }
+
+    private fun decodeIcoFallback(contentResolver: ContentResolver, uri: Uri): Bitmap {
+        val bytes = contentResolver.openInputStream(uri)?.use { it.readNBytes(8 * 1024 * 1024) }
+            ?: throw IllegalStateException("Could not open ICO file")
+        if (bytes.size < 22) {
+            throw IllegalStateException("Invalid ICO file")
+        }
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val reserved = buf.getShort(0).toInt()
+        val type = buf.getShort(2).toInt()
+        val count = buf.getShort(4).toInt() and 0xFFFF
+        if (reserved != 0 || type != 1 || count <= 0) {
+            throw IllegalStateException("Invalid ICO header")
+        }
+
+        var bestOffset = -1
+        var bestSize = 0
+        var bestScore = -1
+        for (i in 0 until count) {
+            val entryOffset = 6 + i * 16
+            if (entryOffset + 16 > bytes.size) break
+            val w = (bytes[entryOffset].toInt() and 0xFF).let { if (it == 0) 256 else it }
+            val h = (bytes[entryOffset + 1].toInt() and 0xFF).let { if (it == 0) 256 else it }
+            val sizeInBytes = buf.getInt(entryOffset + 8)
+            val dataOffset = buf.getInt(entryOffset + 12)
+            if (dataOffset >= 6 && sizeInBytes > 0 && dataOffset.toLong() + sizeInBytes <= bytes.size) {
+                val score = w * h
+                if (score > bestScore) {
+                    bestScore = score
+                    bestOffset = dataOffset
+                    bestSize = sizeInBytes
+                }
+            }
+        }
+        if (bestOffset < 0 || bestSize <= 0) {
+            throw IllegalStateException("ICO contains no readable image entries")
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+        BitmapFactory.decodeByteArray(bytes, bestOffset, bestSize, decodeOpts)?.let { return it }
+
+        // If the ICO entry is a DIB (BITMAPINFOHEADER), construct a standard BMP file buffer
+        if (bestSize >= 40) {
+            val dibBuf = ByteBuffer.wrap(bytes, bestOffset, bestSize).order(ByteOrder.LITTLE_ENDIAN)
+            val headerSize = dibBuf.getInt(0)
+            if (headerSize == 40) {
+                val w = dibBuf.getInt(4)
+                val doubledH = dibBuf.getInt(8)
+                val bpp = dibBuf.getShort(14).toInt() and 0xFFFF
+                if (w > 0 && doubledH > 0 && (bpp == 24 || bpp == 32)) {
+                    val actualH = doubledH / 2
+                    val bmpBytes = ByteArray(14 + bestSize)
+                    val out = ByteBuffer.wrap(bmpBytes).order(ByteOrder.LITTLE_ENDIAN)
+                    out.put('B'.code.toByte())
+                    out.put('M'.code.toByte())
+                    out.putInt(bmpBytes.size)
+                    out.putShort(0)
+                    out.putShort(0)
+                    out.putInt(14 + headerSize)
+                    System.arraycopy(bytes, bestOffset, bmpBytes, 14, bestSize)
+                    // Patch height from 2*H to H in the copied BITMAPINFOHEADER
+                    out.putInt(14 + 8, actualH)
+                    BitmapFactory.decodeByteArray(bmpBytes, 0, bmpBytes.size, decodeOpts)?.let { return it }
+                }
+            }
+        }
+        throw IllegalStateException("Could not decode ICO image payload")
     }
 
     private fun normalizeExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {

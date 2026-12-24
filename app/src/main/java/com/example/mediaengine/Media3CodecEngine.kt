@@ -2,6 +2,7 @@ package com.example.mediaengine
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaExtractor
@@ -16,6 +17,7 @@ import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
@@ -196,6 +198,9 @@ object Media3CodecEngine {
             if (targetHeight != null) {
                 videoEffects.add(Presentation.createForHeight(targetHeight))
             }
+            if (videoOptions.fps in listOf(15, 24)) {
+                videoEffects.add(FrameDropEffect.createDefaultFrameDropEffect(videoOptions.fps.toFloat()))
+            }
         }
 
         val editedItem = EditedMediaItem.Builder(MediaItem.fromUri(sourceUri))
@@ -294,6 +299,7 @@ object Media3CodecEngine {
                 else -> 360
             }
 
+            var framesAdded = 0
             FileOutputStream(outputFile).use { fos ->
                 val encoder = GifEncoder()
                 encoder.setDelay((1000 / fps).coerceAtLeast(40))
@@ -316,13 +322,19 @@ object Media3CodecEngine {
                         } else {
                             frame
                         }
-                        encoder.addFrame(scaled)
+                        if (encoder.addFrame(scaled)) {
+                            framesAdded++
+                        }
                         if (scaled !== frame) scaled.recycle()
                         frame.recycle()
                     }
                     onProgress(10 + ((i + 1) * 85) / frameCount)
                 }
                 encoder.finish()
+            }
+            if (framesAdded == 0) {
+                if (outputFile.exists()) outputFile.delete()
+                throw IllegalStateException("Could not decode any video frames for GIF conversion.")
             }
             onProgress(100)
             return Result(outputFile, "image/gif", clipMs)
@@ -371,6 +383,15 @@ object Media3CodecEngine {
 
             var srcSampleRate = trackFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             var srcChannels = trackFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            var srcPcmEncoding = if (trackFormat.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                trackFormat.getInteger(MediaFormat.KEY_PCM_ENCODING)
+            } else {
+                AudioFormat.ENCODING_PCM_16BIT
+            }
+
+            if (options.trimStartSec != null && options.trimEndSec != null && options.trimEndSec <= options.trimStartSec) {
+                throw IllegalArgumentException("Trim end time must be greater than trim start time.")
+            }
 
             val trimStartUs = ((options.trimStartSec ?: 0.0) * 1_000_000.0).toLong().coerceAtLeast(0L)
             val trimEndUs = options.trimEndSec?.let { (it * 1_000_000.0).toLong() }
@@ -399,6 +420,7 @@ object Media3CodecEngine {
                             readBuf.get(bytes)
                             totalTargetFrames += writeProcessedPcmChunk(
                                 rawBytes = bytes,
+                                srcPcmEncoding = srcPcmEncoding,
                                 srcSampleRate = srcSampleRate,
                                 srcChannels = srcChannels,
                                 targetSampleRate = targetRate,
@@ -455,6 +477,7 @@ object Media3CodecEngine {
                                 outBuf.get(chunk)
                                 totalTargetFrames += writeProcessedPcmChunk(
                                     rawBytes = chunk,
+                                    srcPcmEncoding = srcPcmEncoding,
                                     srcSampleRate = srcSampleRate,
                                     srcChannels = srcChannels,
                                     targetSampleRate = targetRate,
@@ -475,9 +498,16 @@ object Media3CodecEngine {
                             if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
                                 srcChannels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                             }
+                            if (outFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                                srcPcmEncoding = outFmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                            }
                         }
                     }
                 }
+            }
+
+            if (totalTargetFrames == 0L) {
+                throw IllegalStateException("No audio samples were decoded (check trim range or source audio stream).")
             }
 
             onProgress(100)
@@ -490,8 +520,55 @@ object Media3CodecEngine {
         }
     }
 
+    private fun decodeTo16BitShorts(rawBytes: ByteArray, encoding: Int): ShortArray {
+        return when (encoding) {
+            AudioFormat.ENCODING_PCM_8BIT -> {
+                ShortArray(rawBytes.size) { i ->
+                    val unsigned = (rawBytes[i].toInt() and 0xFF) - 128
+                    (unsigned shl 8).toShort()
+                }
+            }
+            AudioFormat.ENCODING_PCM_FLOAT -> {
+                val count = rawBytes.size / 4
+                val floats = FloatArray(count)
+                ByteBuffer.wrap(rawBytes, 0, count * 4).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(floats)
+                ShortArray(count) { i ->
+                    (floats[i].coerceIn(-1f, 1f) * 32767f).roundToInt()
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                        .toShort()
+                }
+            }
+            AudioFormat.ENCODING_PCM_24BIT_PACKED -> {
+                val count = rawBytes.size / 3
+                ShortArray(count) { i ->
+                    val off = i * 3
+                    val s24 = (rawBytes[off].toInt() and 0xFF) or
+                        ((rawBytes[off + 1].toInt() and 0xFF) shl 8) or
+                        (rawBytes[off + 2].toInt() shl 16)
+                    (s24 shr 8).coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                }
+            }
+            AudioFormat.ENCODING_PCM_32BIT -> {
+                val count = rawBytes.size / 4
+                val ints = IntArray(count)
+                ByteBuffer.wrap(rawBytes, 0, count * 4).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(ints)
+                ShortArray(count) { i ->
+                    (ints[i] shr 16).coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                }
+            }
+            else -> {
+                val shortCount = rawBytes.size / 2
+                if (shortCount == 0) return ShortArray(0)
+                ShortArray(shortCount).also { arr ->
+                    ByteBuffer.wrap(rawBytes, 0, shortCount * 2).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(arr)
+                }
+            }
+        }
+    }
+
     private fun writeProcessedPcmChunk(
         rawBytes: ByteArray,
+        srcPcmEncoding: Int,
         srcSampleRate: Int,
         srcChannels: Int,
         targetSampleRate: Int,
@@ -499,10 +576,8 @@ object Media3CodecEngine {
         gain: Float,
         out: FileOutputStream,
     ): Long {
-        val shortCount = rawBytes.size / 2
-        if (shortCount == 0) return 0L
-        var shorts = ShortArray(shortCount)
-        ByteBuffer.wrap(rawBytes, 0, shortCount * 2).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
+        var shorts = decodeTo16BitShorts(rawBytes, srcPcmEncoding)
+        if (shorts.isEmpty()) return 0L
 
         if (srcChannels != targetChannels) {
             shorts = convertChannels(shorts, srcChannels, targetChannels)
@@ -640,6 +715,7 @@ object Media3CodecEngine {
         val encoder = MediaCodec.createEncoderByType(mime)
         var muxer: MediaMuxer? = null
         var adtsOut: FileOutputStream? = null
+        var muxerStarted = false
 
         try {
             encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -656,9 +732,9 @@ object Media3CodecEngine {
             val bufferInfo = MediaCodec.BufferInfo()
             var bytesFed = 0L
             var totalSamplesFed = 0L
+            var lastMuxerPtsUs = -1L
             var sawInputEOS = false
             var sawOutputEOS = false
-            var muxerStarted = false
             var trackIndex = -1
             val freqIdx = adtsFreqIndex(sampleRate)
             val readChunk = ByteArray(16384)
@@ -700,6 +776,13 @@ object Media3CodecEngine {
                             outBuf.position(bufferInfo.offset)
                             outBuf.limit(bufferInfo.offset + bufferInfo.size)
                             if (wrapInMp4 && muxer != null && muxerStarted) {
+                                val safePtsUs = if (bufferInfo.presentationTimeUs <= lastMuxerPtsUs) {
+                                    lastMuxerPtsUs + 1L
+                                } else {
+                                    bufferInfo.presentationTimeUs
+                                }
+                                lastMuxerPtsUs = safePtsUs
+                                bufferInfo.presentationTimeUs = safePtsUs
                                 muxer.writeSampleData(trackIndex, outBuf, bufferInfo)
                             } else if (adtsOut != null) {
                                 val packetLen = bufferInfo.size + 7
@@ -720,12 +803,12 @@ object Media3CodecEngine {
         } finally {
             try { encoder.stop() } catch (_: Exception) {}
             try { encoder.release() } catch (_: Exception) {}
-            try {
-                if (muxer != null) {
-                    muxer.stop()
-                    muxer.release()
+            if (muxer != null) {
+                if (muxerStarted) {
+                    try { muxer.stop() } catch (_: Exception) {}
                 }
-            } catch (_: Exception) {}
+                try { muxer.release() } catch (_: Exception) {}
+            }
             try { adtsOut?.close() } catch (_: Exception) {}
         }
     }

@@ -19,10 +19,13 @@ import com.example.core.ConversionRegistry
 import com.example.core.DeviceCapabilities
 import com.example.core.EngineType
 import com.example.core.FileCategory
+import com.example.core.ImageConversionOptions
 import com.example.core.InterruptedJournalNotice
 import com.example.core.MatrixAuditRow
+import com.example.core.OutputNameTemplate
 import com.example.core.SocialMediaPreset
 import com.example.core.TaskState
+import com.example.core.ThemeMode
 import com.example.core.ZipExportState
 import com.example.mediaengine.ConversionRouter
 import com.example.mediaengine.DeviceCodecProbe
@@ -31,7 +34,6 @@ import com.example.service.ConversionForegroundService
 import com.example.storage.HistoryRepository
 import com.example.storage.PreferencesRepository
 import com.example.storage.SafStorageHelper
-import com.example.storage.SampleFileGenerator
 import com.example.storage.ZipExporter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -45,10 +47,14 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -63,17 +69,40 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
     private val prefsRepo = PreferencesRepository(application)
     private val historyRepo = HistoryRepository(application)
 
-    val isDarkTheme: StateFlow<Boolean> = prefsRepo.isDarkTheme
+    val themeMode: StateFlow<ThemeMode> = prefsRepo.themeMode
+        .stateIn(viewModelScope, SharingStarted.Eagerly, ThemeMode.SYSTEM)
+
+    val dynamicColorEnabled: StateFlow<Boolean> = prefsRepo.dynamicColorEnabled
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    val autoSaveToFolder: StateFlow<Boolean> = prefsRepo.autoSaveToFolder
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val outputNameTemplate: StateFlow<OutputNameTemplate> = prefsRepo.outputNameTemplate
+        .stateIn(viewModelScope, SharingStarted.Eagerly, OutputNameTemplate.SUFFIX_CONVERTED)
+
+    val maxHeavyConcurrency: StateFlow<Int> = prefsRepo.maxHeavyConcurrency
+        .stateIn(viewModelScope, SharingStarted.Eagerly, CapabilityPlanner.DEFAULT_MAX_HEAVY_CONCURRENCY)
+
+    val defaultSaveFolderUri: StateFlow<Uri?> = prefsRepo.defaultSaveTreeUri
+        .map { uriStr -> uriStr?.let { runCatching { Uri.parse(it) }.getOrNull() } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val defaultSaveFolderName: StateFlow<String?> = defaultSaveFolderUri
+        .map { uri -> uri?.let { SafStorageHelper.resolveTreeDisplayName(getApplication(), it) } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val history: StateFlow<List<ConversionHistoryItem>> = historyRepo.history
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    private val _deviceCapabilities = MutableStateFlow(DeviceCodecProbe.probe(application, includeFfmpeg = false))
+    private val _deviceCapabilities = MutableStateFlow(DeviceCodecProbe.probe(application))
     val deviceCapabilities: StateFlow<DeviceCapabilities> = _deviceCapabilities.asStateFlow()
 
     private val _auditMatrix = MutableStateFlow(CapabilityPlanner.buildAuditMatrix(_deviceCapabilities.value))
     val auditMatrix: StateFlow<List<MatrixAuditRow>> = _auditMatrix.asStateFlow()
+
+    private val _cacheSizeBytes = MutableStateFlow(0L)
+    val cacheSizeBytes: StateFlow<Long> = _cacheSizeBytes.asStateFlow()
 
     private val _selectedCategory = MutableStateFlow<FileCategory?>(null)
     val selectedCategory: StateFlow<FileCategory?> = _selectedCategory.asStateFlow()
@@ -96,7 +125,8 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
     private val _incomingShareNavigate = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
     val incomingShareNavigate: SharedFlow<Unit> = _incomingShareNavigate.asSharedFlow()
 
-    private val heavySemaphore = Semaphore(CapabilityPlanner.DEFAULT_MAX_HEAVY_CONCURRENCY)
+    private val heavyGateMutex = Mutex()
+    private val activeHeavyCount = MutableStateFlow(0)
     private val lightSemaphore = Semaphore(2)
 
     private val activeJobs = ConcurrentHashMap<String, Job>()
@@ -121,6 +151,7 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
                 cancelAllActiveConversions(reason)
             }
         }
+        refreshCacheSize()
     }
 
     fun dismissInterruptedNotice() {
@@ -137,9 +168,91 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun toggleTheme() {
-        val next = !isDarkTheme.value
-        viewModelScope.launch { prefsRepo.setDarkTheme(next) }
+    fun setThemeMode(mode: ThemeMode) {
+        viewModelScope.launch { prefsRepo.setThemeMode(mode) }
+    }
+
+    fun setDynamicColorEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setDynamicColorEnabled(enabled) }
+    }
+
+    fun setAutoSaveToFolder(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setAutoSaveToFolder(enabled)
+            if (enabled && defaultSaveFolderUri.value == null) {
+                _toastEvent.tryEmit("Pick a default folder to enable auto-save")
+            }
+        }
+    }
+
+    fun setOutputNameTemplate(template: OutputNameTemplate) {
+        viewModelScope.launch { prefsRepo.setOutputNameTemplate(template) }
+    }
+
+    fun setMaxHeavyConcurrency(limit: Int) {
+        viewModelScope.launch { prefsRepo.setMaxHeavyConcurrency(limit) }
+    }
+
+    fun refreshCacheSize() {
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            val dirs = listOf("converted", "shared", "exports").map { File(app.cacheDir, it) }
+            val total = dirs.sumOf { dir ->
+                if (!dir.exists()) 0L else dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            }
+            _cacheSizeBytes.value = total
+        }
+    }
+
+    fun clearTempCache() {
+        val app = getApplication<Application>()
+        val protectedPaths = _queue.value.mapNotNull { it.convertedFilePath }.toSet()
+        viewModelScope.launch(Dispatchers.IO) {
+            var freedBytes = 0L
+            listOf("converted", "shared", "exports").forEach { name ->
+                val dir = File(app.cacheDir, name)
+                if (dir.exists()) {
+                    dir.walkBottomUp().forEach { file ->
+                        if (file.isFile && file.absolutePath !in protectedPaths) {
+                            val len = file.length()
+                            if (file.delete()) freedBytes += len
+                        }
+                    }
+                }
+            }
+            val remaining = listOf("converted", "shared", "exports").sumOf { name ->
+                val dir = File(app.cacheDir, name)
+                if (!dir.exists()) 0L else dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            }
+            _cacheSizeBytes.value = remaining
+            val msg = if (freedBytes > 0L) {
+                "Cleared ${com.example.core.FormatUtils.formatBytes(freedBytes)} of temporary cache"
+            } else {
+                "Temporary cache is already clean"
+            }
+            _toastEvent.tryEmit(msg)
+        }
+    }
+
+    fun toggleTheme(currentlyDark: Boolean) {
+        val next = if (currentlyDark) ThemeMode.LIGHT else ThemeMode.DARK
+        viewModelScope.launch { prefsRepo.setThemeMode(next) }
+    }
+
+    fun setDefaultSaveFolder(treeUri: Uri?) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            if (treeUri != null) {
+                SafStorageHelper.tryTakePersistableWritePermission(app.contentResolver, treeUri)
+                prefsRepo.setDefaultSaveTreeUri(treeUri.toString())
+                val name = SafStorageHelper.resolveTreeDisplayName(app, treeUri)
+                _toastEvent.tryEmit("Default save folder set to \"$name\"")
+            } else {
+                prefsRepo.setDefaultSaveTreeUri(null)
+                prefsRepo.setAutoSaveToFolder(false)
+                _toastEvent.tryEmit("Cleared default save folder")
+            }
+        }
     }
 
     fun selectCategory(category: FileCategory?) {
@@ -205,9 +318,14 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun addUris(uris: List<Uri>) {
+    fun addUris(
+        uris: List<Uri>,
+        preferredTarget: String? = null,
+        preferredImageOptions: ImageConversionOptions? = null,
+    ) {
         if (uris.isEmpty()) return
         val app = getApplication<Application>()
+        val normalizedPreferred = preferredTarget?.lowercase()
 
         viewModelScope.launch {
             val device = withContext(Dispatchers.IO) { DeviceCodecProbe.probe(app) }
@@ -237,7 +355,11 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
                         detectedCategory = det.category
                         sourceFormat = det.sourceFormat
                         availableTargets = det.availableTargets
-                        targetFormat = det.defaultTargetFormat.orEmpty()
+                        targetFormat = if (normalizedPreferred != null && normalizedPreferred in availableTargets) {
+                            normalizedPreferred
+                        } else {
+                            det.defaultTargetFormat.orEmpty()
+                        }
                         if (targetFormat.isBlank() || availableTargets.isEmpty()) {
                             decision = CapabilityDecision(
                                 engine = EngineType.UNSUPPORTED,
@@ -246,11 +368,17 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
                             )
                             detectError = decision.reason
                         } else {
+                            val opts = if (detectedCategory == FileCategory.IMAGE && preferredImageOptions != null) {
+                                ConversionOptions(image = preferredImageOptions)
+                            } else {
+                                ConversionOptions()
+                            }
                             decision = CapabilityPlanner.plan(
                                 category = detectedCategory,
                                 sourceFormat = sourceFormat,
                                 targetFormat = targetFormat,
                                 device = device,
+                                options = opts,
                                 fileSizeBytes = info.sizeBytes,
                             )
                         }
@@ -270,6 +398,12 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
                         TaskState.QUEUED
                     }
 
+                    val itemOptions = if (detectedCategory == FileCategory.IMAGE && preferredImageOptions != null) {
+                        ConversionOptions(image = preferredImageOptions)
+                    } else {
+                        ConversionOptions()
+                    }
+
                     ConversionItem(
                         id = UUID.randomUUID().toString(),
                         sourceUri = uri,
@@ -283,6 +417,7 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
                         state = initialState,
                         progress = 0,
                         statusMessage = detectError ?: "Ready (${decision.status.label})",
+                        options = itemOptions,
                         errorMessage = detectError,
                     )
                 }
@@ -290,7 +425,7 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
 
             _queue.update { it + newItems }
 
-            // Extract rich metadata asynchronously per valid item and refresh low-RAM planning
+            // Extract rich metadata asynchronously per valid item and refresh low-RAM & audio-track planning
             newItems.filter { it.errorMessage == null }.forEach { item ->
                 launch {
                     val meta = SafStorageHelper.extractMetadata(
@@ -300,39 +435,60 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
                         sourceFormat = item.originalExtension,
                     )
                     _queue.update { list ->
+                        val currentDevice = _deviceCapabilities.value
                         list.map { q ->
                             if (q.id == item.id) {
-                                val updatedDecision = CapabilityPlanner.plan(
+                                val updatedTargets = CapabilityPlanner.getSelectableTargets(
                                     category = q.category,
                                     sourceFormat = q.originalExtension,
-                                    targetFormat = q.targetFormat,
-                                    device = _deviceCapabilities.value,
+                                    device = currentDevice,
                                     options = q.options,
                                     fileSizeBytes = q.originalSize,
-                                    sourceDimensions = meta.dimensions,
+                                    sourceHasAudio = meta.hasAudioTrack,
                                 )
+                                val effectiveTarget = if (q.targetFormat in updatedTargets) {
+                                    q.targetFormat
+                                } else {
+                                    CapabilityPlanner.pickDefaultTarget(q.category, q.originalExtension, updatedTargets).orEmpty()
+                                }
+                                val updatedDecision = if (effectiveTarget.isBlank() || updatedTargets.isEmpty()) {
+                                    CapabilityDecision(
+                                        engine = EngineType.UNSUPPORTED,
+                                        status = CapabilityStatus.DEVICE_UNAVAILABLE,
+                                        reason = "No supported on-device target encoders are available for this file."
+                                    )
+                                } else {
+                                    CapabilityPlanner.plan(
+                                        category = q.category,
+                                        sourceFormat = q.originalExtension,
+                                        targetFormat = effectiveTarget,
+                                        device = currentDevice,
+                                        options = q.options,
+                                        fileSizeBytes = q.originalSize,
+                                        sourceDimensions = meta.dimensions,
+                                        sourceHasAudio = meta.hasAudioTrack,
+                                    )
+                                }
+                                val canRun = !q.state.isActive && updatedDecision.isRunnable && effectiveTarget.isNotBlank()
                                 q.copy(
                                     dimensions = meta.dimensions,
                                     durationMs = meta.durationMs,
                                     lineCount = meta.lineCount,
+                                    sourceHasAudio = meta.hasAudioTrack,
+                                    availableTargets = updatedTargets,
+                                    targetFormat = effectiveTarget,
                                     capabilityDecision = updatedDecision,
+                                    state = if (q.state.isActive || q.state == TaskState.COMPLETED) q.state
+                                    else if (canRun) TaskState.QUEUED else TaskState.UNSUPPORTED,
+                                    statusMessage = if (q.state.isActive || q.state == TaskState.COMPLETED) q.statusMessage
+                                    else if (canRun) "Ready (${updatedDecision.status.label})" else updatedDecision.reason,
+                                    errorMessage = if (q.state.isActive || q.state == TaskState.COMPLETED) q.errorMessage
+                                    else if (canRun) null else updatedDecision.reason,
                                 )
                             } else q
                         }
                     }
                 }
-            }
-        }
-    }
-
-    fun addSampleFile(category: FileCategory) {
-        val app = getApplication<Application>()
-        viewModelScope.launch {
-            try {
-                val uri = SampleFileGenerator.generateSample(app, category)
-                addUris(listOf(uri))
-            } catch (e: Exception) {
-                _toastEvent.tryEmit("Failed to create sample file: ${e.message}")
             }
         }
     }
@@ -350,6 +506,7 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
                         options = item.options,
                         fileSizeBytes = item.originalSize,
                         sourceDimensions = item.dimensions,
+                        sourceHasAudio = item.sourceHasAudio,
                     )
                     item.copy(
                         targetFormat = targetFormat,
@@ -376,6 +533,7 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
                         options = item.options,
                         fileSizeBytes = item.originalSize,
                         sourceDimensions = item.dimensions,
+                        sourceHasAudio = item.sourceHasAudio,
                     )
                     item.copy(
                         targetFormat = targetFormat,
@@ -397,6 +555,28 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
                 val isPreset = item.category == FileCategory.IMAGE &&
                     updated.image.socialPreset != SocialMediaPreset.CUSTOM
                 val targetFormat = if (isPreset && "jpg" in item.availableTargets) "jpg" else item.targetFormat
+
+                val onlyNameChanged = item.state == TaskState.COMPLETED &&
+                    targetFormat == item.targetFormat &&
+                    item.options.copy(customOutputName = null) == updated.copy(customOutputName = null)
+
+                if (onlyNameChanged) {
+                    val rawBase = item.name.substringBeforeLast('.', item.name).ifBlank { "converted" }
+                    val ext = item.convertedName?.substringAfterLast('.', targetFormat) ?: targetFormat
+                    val customBase = updated.customOutputName?.trim()?.takeIf { it.isNotBlank() }
+                        ?.let { SafStorageHelper.sanitizeOutputBaseName(it) }
+                    val dateStamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+                    val nextConvertedName = if (customBase != null) {
+                        "$customBase.$ext"
+                    } else {
+                        "${outputNameTemplate.value.formatBaseName(rawBase, ext, dateStamp)}.$ext"
+                    }
+                    return@map item.copy(
+                        options = updated,
+                        convertedName = nextConvertedName,
+                    )
+                }
+
                 val newDecision = CapabilityPlanner.plan(
                     category = item.category,
                     sourceFormat = item.originalExtension,
@@ -405,6 +585,7 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
                     options = updated,
                     fileSizeBytes = item.originalSize,
                     sourceDimensions = item.dimensions,
+                    sourceHasAudio = item.sourceHasAudio,
                 )
                 item.copy(
                     options = updated,
@@ -500,9 +681,33 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
 
     private suspend fun executeWithConcurrency(itemSnapshot: ConversionItem) {
         val isHeavy = itemSnapshot.category in setOf(FileCategory.IMAGE, FileCategory.AUDIO, FileCategory.VIDEO)
-        val sem = if (isHeavy) heavySemaphore else lightSemaphore
-        sem.withPermit {
+        if (!isHeavy) {
+            lightSemaphore.withPermit {
+                runConversion(itemSnapshot.id)
+            }
+            return
+        }
+
+        // Acquire dynamic heavy slot honoring live Settings preference (1 or 2 concurrent jobs)
+        while (true) {
+            val maxAllowed = maxHeavyConcurrency.value.coerceIn(1, 2)
+            val acquired = heavyGateMutex.withLock {
+                if (activeHeavyCount.value < maxAllowed) {
+                    activeHeavyCount.value = activeHeavyCount.value + 1
+                    true
+                } else {
+                    false
+                }
+            }
+            if (acquired) break
+            activeHeavyCount.first { it < maxHeavyConcurrency.value.coerceIn(1, 2) }
+        }
+        try {
             runConversion(itemSnapshot.id)
+        } finally {
+            heavyGateMutex.withLock {
+                activeHeavyCount.value = (activeHeavyCount.value - 1).coerceAtLeast(0)
+            }
         }
     }
 
@@ -605,11 +810,19 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
                 targetFormat = targetExt,
                 options = item.options,
                 outputFile = outFile,
+                sourceHasAudio = item.sourceHasAudio,
                 onStage = ::updateProgress,
             )
 
             val actualExt = ConversionRegistry.extensionForMime(artifact.mimeType) ?: targetExt
-            val convertedName = "${baseName}_converted.$actualExt"
+            val customBase = item.options.customOutputName?.trim()?.takeIf { it.isNotBlank() }
+                ?.let { SafStorageHelper.sanitizeOutputBaseName(it) }
+            val dateStamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+            val convertedName = if (customBase != null) {
+                "$customBase.$actualExt"
+            } else {
+                "${outputNameTemplate.value.formatBaseName(baseName, actualExt, dateStamp)}.$actualExt"
+            }
             val convertedSize = artifact.outputFile.length()
             val elapsedMs = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(1L)
 
@@ -667,6 +880,25 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
                 isOutputAccessible = true,
             )
             historyRepo.addHistoryEntry(historyEntry, artifact.validation.detail)
+            refreshCacheSize()
+
+            val autoFolder = defaultSaveFolderUri.value
+            if (autoSaveToFolder.value && autoFolder != null) {
+                val savedUri = SafStorageHelper.saveFileToTreeUri(
+                    context = app,
+                    srcFile = artifact.outputFile,
+                    treeUri = autoFolder,
+                    desiredFileName = convertedName,
+                    mimeType = artifact.mimeType,
+                )
+                if (savedUri != null) {
+                    val uriStr = savedUri.toString()
+                    _queue.update { list ->
+                        list.map { q -> if (q.id == itemId) q.copy(savedOutputUri = uriStr) else q }
+                    }
+                    historyRepo.recordSavedOutputUri(artifact.outputFile.absolutePath, uriStr)
+                }
+            }
         } catch (ce: CancellationException) {
             if (outFile.exists()) outFile.delete()
             historyRepo.recordTaskState(
@@ -732,16 +964,29 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun removeItem(itemId: String) {
+    fun removeItem(itemId: String, deleteUnreferencedFile: Boolean = true) {
         activeJobs[itemId]?.cancel()
         activeJobs.remove(itemId)
         val removed = _queue.value.find { it.id == itemId }
         _queue.update { list -> list.filterNot { it.id == itemId } }
-        removed?.convertedFilePath?.let { path ->
-            val inHistory = history.value.any { it.sessionFilePath == path }
-            if (!inHistory) File(path).delete()
+        if (deleteUnreferencedFile) {
+            removed?.convertedFilePath?.let { path ->
+                val inHistory = history.value.any { it.sessionFilePath == path }
+                if (!inHistory) File(path).delete()
+            }
         }
         syncForegroundServiceState()
+        refreshCacheSize()
+    }
+
+    fun restoreRemovedItem(item: ConversionItem, originalIndex: Int) {
+        _queue.update { list ->
+            if (list.any { it.id == item.id }) return@update list
+            val mutable = list.toMutableList()
+            val targetIdx = originalIndex.coerceIn(0, mutable.size)
+            mutable.add(targetIdx, item)
+            mutable
+        }
     }
 
     fun clearAll() {
@@ -832,6 +1077,89 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
         ok
     }
 
+    fun saveToDefaultFolder(
+        sourcePath: String,
+        fileName: String,
+        mimeType: String,
+        onPermissionMissing: () -> Unit = {},
+    ) {
+        val treeUri = defaultSaveFolderUri.value
+        if (treeUri == null) {
+            onPermissionMissing()
+            return
+        }
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val savedUri = SafStorageHelper.saveFileToTreeUri(
+                context = app,
+                srcFile = File(sourcePath),
+                treeUri = treeUri,
+                desiredFileName = fileName,
+                mimeType = mimeType,
+            )
+            if (savedUri != null) {
+                val uriStr = savedUri.toString()
+                _queue.update { list ->
+                    list.map { q ->
+                        if (q.convertedFilePath == sourcePath) q.copy(savedOutputUri = uriStr) else q
+                    }
+                }
+                historyRepo.recordSavedOutputUri(sourcePath, uriStr)
+                val folderName = defaultSaveFolderName.value ?: "folder"
+                _toastEvent.tryEmit("Saved $fileName to $folderName")
+            } else {
+                _toastEvent.tryEmit("Could not write to saved folder — pick a file location")
+                onPermissionMissing()
+            }
+        }
+    }
+
+    fun saveAllCompletedToDefaultFolder(onFolderMissing: () -> Unit) {
+        val treeUri = defaultSaveFolderUri.value
+        if (treeUri == null) {
+            onFolderMissing()
+            return
+        }
+        val completed = _queue.value.filter {
+            it.state == TaskState.COMPLETED && it.convertedFilePath != null && it.convertedName != null
+        }
+        if (completed.isEmpty()) {
+            _toastEvent.tryEmit("No completed files to save.")
+            return
+        }
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            var savedCount = 0
+            completed.forEach { item ->
+                val path = item.convertedFilePath ?: return@forEach
+                val name = item.convertedName ?: return@forEach
+                val mime = item.convertedMime ?: "*/*"
+                val savedUri = SafStorageHelper.saveFileToTreeUri(
+                    context = app,
+                    srcFile = File(path),
+                    treeUri = treeUri,
+                    desiredFileName = name,
+                    mimeType = mime,
+                )
+                if (savedUri != null) {
+                    savedCount++
+                    val uriStr = savedUri.toString()
+                    _queue.update { list ->
+                        list.map { q -> if (q.id == item.id) q.copy(savedOutputUri = uriStr) else q }
+                    }
+                    historyRepo.recordSavedOutputUri(path, uriStr)
+                }
+            }
+            if (savedCount > 0) {
+                val folderName = defaultSaveFolderName.value ?: "Selected Folder"
+                _toastEvent.tryEmit("Saved $savedCount file${if (savedCount == 1) "" else "s"} to $folderName")
+            } else {
+                _toastEvent.tryEmit("Could not write to folder — please re-select save folder")
+                onFolderMissing()
+            }
+        }
+    }
+
     fun shareConvertedFile(context: Context, filePath: String, mimeType: String, title: String) {
         try {
             val file = File(filePath)
@@ -849,6 +1177,72 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
             context.startActivity(Intent.createChooser(intent, title))
         } catch (e: Exception) {
             _toastEvent.tryEmit("Could not share file: ${e.message}")
+        }
+    }
+
+    fun openConvertedFile(context: Context, filePath: String, mimeType: String) {
+        try {
+            val file = File(filePath)
+            if (!file.exists()) {
+                _toastEvent.tryEmit("Converted file is no longer available")
+                return
+            }
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mimeType)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, "Open with"))
+        } catch (e: Exception) {
+            _toastEvent.tryEmit("No app found to open this file type")
+        }
+    }
+
+    fun shareAllCompleted(context: Context) {
+        val completed = _queue.value.filter {
+            it.state == TaskState.COMPLETED && it.convertedFilePath != null && File(it.convertedFilePath).exists()
+        }
+        if (completed.isEmpty()) {
+            _toastEvent.tryEmit("No completed files to share")
+            return
+        }
+        if (completed.size == 1) {
+            val single = completed.first()
+            shareConvertedFile(
+                context = context,
+                filePath = single.convertedFilePath!!,
+                mimeType = single.convertedMime ?: "*/*",
+                title = "Share ${single.convertedName ?: single.name}"
+            )
+            return
+        }
+        try {
+            val uris = ArrayList<Uri>(completed.size)
+            val mimes = completed.map { it.convertedMime ?: "*/*" }.toSet()
+            val commonMime = if (mimes.size == 1) mimes.first() else "*/*"
+            var clip: ClipData? = null
+            completed.forEach { item ->
+                val uri = FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    File(item.convertedFilePath!!)
+                )
+                uris.add(uri)
+                if (clip == null) {
+                    clip = ClipData.newRawUri(item.convertedName ?: item.name, uri)
+                } else {
+                    clip?.addItem(ClipData.Item(uri))
+                }
+            }
+            val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = commonMime
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                clipData = clip
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, "Share ${completed.size} converted files"))
+        } catch (e: Exception) {
+            _toastEvent.tryEmit("Could not share files: ${e.message}")
         }
     }
 

@@ -17,67 +17,98 @@ import org.junit.Test
 class CapabilityPlannerTest {
 
     private fun baseVivoApi30Device(
-        ffmpegAvailable: Boolean = false,
-        ffmpegEncoders: Set<String> = emptySet(),
-        ffmpegDecoders: Set<String> = emptySet(),
         freeCacheBytes: Long = 2L * 1024L * 1024L * 1024L,
+        decoderMimes: Set<String> = setOf(
+            "audio/mpeg",
+            "audio/mp4a-latm",
+            "audio/flac",
+            "audio/vorbis",
+            "audio/opus",
+            "video/avc",
+        ),
+        encoderMimes: Set<String> = setOf("audio/mp4a-latm", "video/avc"),
     ) = DeviceCapabilities(
         apiLevel = 30,
-        totalRamBytes = 3_000_000_000L, // ~3 GB RAM Vivo V2069
+        totalRamBytes = 3_000_000_000L,
         isLowRamDevice = false,
         freeCacheBytes = freeCacheBytes,
-        decoderMimes = setOf("audio/mpeg", "audio/mp4a-latm", "audio/flac", "video/avc"),
-        encoderMimes = setOf("audio/mp4a-latm", "video/avc"),
-        ffmpegAvailable = ffmpegAvailable,
-        ffmpegEncoders = ffmpegEncoders,
-        ffmpegDecoders = ffmpegDecoders,
+        decoderMimes = decoderMimes,
+        encoderMimes = encoderMimes,
         supportedAbis = listOf("arm64-v8a"),
     )
 
     @Test
-    fun missingFfmpegAar_marksMp3OggFlacMkvAviAsDeviceUnavailable() {
-        val device = baseVivoApi30Device(ffmpegAvailable = false)
+    fun svgConversion_usesSvgRendererForRasterAndExcludesSvgToSvg() {
+        val device = baseVivoApi30Device()
 
-        val mp3Decision = CapabilityPlanner.plan(FileCategory.AUDIO, "wav", "mp3", device)
-        assertEquals(CapabilityStatus.DEVICE_UNAVAILABLE, mp3Decision.status)
-        assertFalse(mp3Decision.isRunnable)
+        val svgToPng = CapabilityPlanner.plan(FileCategory.IMAGE, "svg", "png", device)
+        assertTrue(svgToPng.isRunnable)
+        assertEquals(EngineType.SVG_RENDERER, svgToPng.engine)
+        assertEquals(CapabilityStatus.STABLE, svgToPng.status)
 
-        val mkvDecision = CapabilityPlanner.plan(FileCategory.VIDEO, "mp4", "mkv", device)
-        assertEquals(CapabilityStatus.DEVICE_UNAVAILABLE, mkvDecision.status)
-        assertFalse(mkvDecision.isRunnable)
+        val svgToBmp = CapabilityPlanner.plan(FileCategory.IMAGE, "svg", "bmp", device)
+        assertTrue(svgToBmp.isRunnable)
+        assertEquals(EngineType.SVG_RENDERER, svgToBmp.engine)
 
-        val flvDecision = CapabilityPlanner.plan(FileCategory.VIDEO, "flv", "mp4", device)
-        assertEquals(CapabilityStatus.DEVICE_UNAVAILABLE, flvDecision.status)
-        assertFalse(flvDecision.isRunnable)
+        val svgToSvg = CapabilityPlanner.plan(FileCategory.IMAGE, "svg", "svg", device)
+        assertFalse(svgToSvg.isRunnable)
+        assertEquals(CapabilityStatus.UNSUPPORTED, svgToSvg.status)
     }
 
     @Test
-    fun bundlingFfmpegAar_unlocksMp3MkvAndFlvAsBeta() {
-        val device = baseVivoApi30Device(
-            ffmpegAvailable = true,
-            ffmpegEncoders = setOf("libmp3lame", "mpeg4", "aac", "libvorbis", "libopus", "libvpx-vp9", "flac", "gif", "pcm_s16le"),
-            ffmpegDecoders = setOf("mp3", "mp3float", "pcm_s16le", "vorbis", "opus", "aac", "flac", "h264"),
+    fun heicDecode_requiresApi28OrHigher() {
+        val api26 = baseVivoApi30Device().copy(apiLevel = 26)
+        val dec26 = CapabilityPlanner.plan(FileCategory.IMAGE, "heic", "png", api26)
+        assertEquals(CapabilityStatus.DEVICE_UNAVAILABLE, dec26.status)
+        assertFalse(dec26.isRunnable)
+
+        val api30 = baseVivoApi30Device()
+        val dec30 = CapabilityPlanner.plan(FileCategory.IMAGE, "heic", "png", api30)
+        assertTrue(dec30.isRunnable)
+        assertEquals(EngineType.ANDROID_IMAGE, dec30.engine)
+    }
+
+    @Test
+    fun audioPlanning_checksDeviceDecodersAndAacEncoder_andAcceptsOggOpus() {
+        val device = baseVivoApi30Device()
+
+        val mp3ToWav = CapabilityPlanner.plan(FileCategory.AUDIO, "mp3", "wav", device)
+        assertTrue(mp3ToWav.isRunnable)
+        assertEquals(EngineType.MEDIA3_MEDIACODEC, mp3ToWav.engine)
+
+        val wavToM4a = CapabilityPlanner.plan(FileCategory.AUDIO, "wav", "m4a", device)
+        assertTrue(wavToM4a.isRunnable)
+
+        val opusOnlyOgg = device.copy(decoderMimes = setOf("audio/opus"))
+        val oggToWav = CapabilityPlanner.plan(FileCategory.AUDIO, "ogg", "wav", opusOnlyOgg)
+        assertTrue(oggToWav.isRunnable)
+
+        val noAacEnc = device.copy(encoderMimes = emptySet())
+        val wavToAac = CapabilityPlanner.plan(FileCategory.AUDIO, "wav", "aac", noAacEnc)
+        assertFalse(wavToAac.isRunnable)
+        assertEquals(CapabilityStatus.DEVICE_UNAVAILABLE, wavToAac.status)
+    }
+
+    @Test
+    fun silentVideo_disallowsAudioExtractionTargets() {
+        val device = baseVivoApi30Device()
+        val selectable = CapabilityPlanner.getSelectableTargets(
+            category = FileCategory.VIDEO,
+            sourceFormat = "mp4",
+            device = device,
+            sourceHasAudio = false,
         )
+        assertEquals(listOf("mp4", "gif"), selectable)
 
-        val mp3Decision = CapabilityPlanner.plan(FileCategory.AUDIO, "wav", "mp3", device)
-        assertEquals(CapabilityStatus.BETA, mp3Decision.status)
-        assertEquals(EngineType.LOCAL_FFMPEG, mp3Decision.engine)
-        assertTrue(mp3Decision.isRunnable)
-
-        val mkvDecision = CapabilityPlanner.plan(FileCategory.VIDEO, "mp4", "mkv", device)
-        assertEquals(CapabilityStatus.BETA, mkvDecision.status)
-        assertEquals(EngineType.LOCAL_FFMPEG, mkvDecision.engine)
-    }
-
-    @Test
-    fun avifDecode_requiresApi31OrDecoderOrFfmpeg() {
-        val api30 = baseVivoApi30Device(ffmpegAvailable = false)
-        val dec30 = CapabilityPlanner.plan(FileCategory.IMAGE, "avif", "png", api30)
-        assertEquals(CapabilityStatus.DEVICE_UNAVAILABLE, dec30.status)
-
-        val api31 = api30.copy(apiLevel = 31)
-        val dec31 = CapabilityPlanner.plan(FileCategory.IMAGE, "avif", "png", api31)
-        assertTrue(dec31.isRunnable)
+        val m4aDecision = CapabilityPlanner.plan(
+            category = FileCategory.VIDEO,
+            sourceFormat = "mp4",
+            targetFormat = "m4a",
+            device = device,
+            sourceHasAudio = false,
+        )
+        assertFalse(m4aDecision.isRunnable)
+        assertEquals(CapabilityStatus.UNSUPPORTED, m4aDecision.status)
     }
 
     @Test
@@ -118,58 +149,9 @@ class CapabilityPlannerTest {
     }
 
     @Test
-    fun auditMatrix_containsAll216ContractPairs() {
+    fun auditMatrix_containsAll126NativeContractPairsAndAllRunnableOnCapableDevice() {
         val matrix = CapabilityPlanner.buildAuditMatrix(baseVivoApi30Device())
-        assertEquals(216, matrix.size)
+        assertEquals(126, matrix.size)
+        assertTrue(matrix.all { it.decision.isRunnable })
     }
-    @Test
-    fun webmAndMovAreNotAdvertisedFromMedia3CodecNamesAlone() {
-        val device = baseVivoApi30Device().copy(
-            encoderMimes = setOf("audio/mp4a-latm", "video/avc", "video/x-vnd.on2.vp9", "audio/opus")
-        )
-        val webm = CapabilityPlanner.plan(FileCategory.VIDEO, "mp4", "webm", device)
-        val mov = CapabilityPlanner.plan(FileCategory.VIDEO, "mp4", "mov", device)
-        assertEquals(CapabilityStatus.DEVICE_UNAVAILABLE, webm.status)
-        assertEquals(CapabilityStatus.DEVICE_UNAVAILABLE, mov.status)
-        assertFalse(webm.isRunnable)
-        assertFalse(mov.isRunnable)
-    }
-
-    @Test
-    fun ffmpegFormatRequiresItsActualEncoderRatherThanOnlyTheAar() {
-        val device = baseVivoApi30Device(
-            ffmpegAvailable = true,
-            ffmpegDecoders = setOf("pcm_s16le", "mp3", "h264"),
-            ffmpegEncoders = setOf("mpeg4", "aac"),
-        )
-        val mp3 = CapabilityPlanner.plan(FileCategory.AUDIO, "wav", "mp3", device)
-        val mov = CapabilityPlanner.plan(FileCategory.VIDEO, "mp4", "mov", device)
-        assertEquals(CapabilityStatus.DEVICE_UNAVAILABLE, mp3.status)
-        assertEquals(CapabilityStatus.BETA, mov.status)
-    }
-
-    @Test
-    fun webmRequiresBothLibvpxAndLibopusEncoders() {
-        val videoOnly = baseVivoApi30Device(
-            ffmpegAvailable = true,
-            ffmpegDecoders = setOf("h264", "aac", "opus"),
-            ffmpegEncoders = setOf("libvpx-vp9"),
-        )
-        val complete = videoOnly.copy(ffmpegEncoders = setOf("libvpx-vp9", "libopus"))
-        assertFalse(CapabilityPlanner.plan(FileCategory.VIDEO, "mp4", "webm", videoOnly).isRunnable)
-        assertTrue(CapabilityPlanner.plan(FileCategory.VIDEO, "mp4", "webm", complete).isRunnable)
-    }
-
-    @Test
-    fun avifFfmpegDecoderDoesNotPretendBitmapFactoryRouteCanDecodeIt() {
-        val api30WithFfmpeg = baseVivoApi30Device(
-            ffmpegAvailable = true,
-            ffmpegDecoders = setOf("libdav1d", "av1", "h264"),
-            ffmpegEncoders = setOf("libaom-av1"),
-        )
-        val decision = CapabilityPlanner.plan(FileCategory.IMAGE, "avif", "png", api30WithFfmpeg)
-        assertEquals(CapabilityStatus.DEVICE_UNAVAILABLE, decision.status)
-        assertFalse(decision.isRunnable)
-    }
-
 }

@@ -116,4 +116,36 @@ class DataDocumentConverterTest {
         assertTrue(txt.contains("Fast and offline Site (https://example.org)"))
         assertTrue(txt.contains("• Item one"))
     }
+
+    @Test
+    fun bomPrefixedJsonAndEmptyJsonYamlAndHtmlFragment_areHandledCleanly() {
+        val bomJson = "\uFEFF{\"nested\":[],\"emptyObj\":{}}"
+        val yamlOut = tempFolder.newFile("bom.yaml")
+        DataDocumentConverter.convert(bomJson, "bom.json", "yaml", DataConversionOptions(), yamlOut) {}
+        val yaml = yamlOut.readText(Charsets.UTF_8)
+        assertTrue(yaml.contains("nested: []"))
+        assertTrue(yaml.contains("emptyObj: {}"))
+
+        val emptyArrYaml = tempFolder.newFile("empty_arr.yaml")
+        DataDocumentConverter.convert("[]", "empty.json", "yaml", DataConversionOptions(), emptyArrYaml) {}
+        assertTrue(emptyArrYaml.readText(Charsets.UTF_8).trim() == "[]")
+
+        val fragmentHtmlOut = tempFolder.newFile("fragment.html")
+        DataDocumentConverter.convert("<p>Hello fragment</p>", "frag.html", "html", DataConversionOptions(), fragmentHtmlOut) {}
+        val wrappedHtml = fragmentHtmlOut.readText(Charsets.UTF_8)
+        assertTrue(wrappedHtml.contains("<html", ignoreCase = true))
+        assertTrue(wrappedHtml.contains("<p>Hello fragment</p>"))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun emptyJsonArrayToCsv_isRejectedCleanly() {
+        val outCsv = tempFolder.newFile("empty.csv")
+        DataDocumentConverter.convert("[]", "empty.json", "csv", DataConversionOptions(), outCsv) {}
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun blankTextDocument_isRejectedCleanly() {
+        val outHtml = tempFolder.newFile("blank.html")
+        DataDocumentConverter.convert("   \n  ", "blank.txt", "html", DataConversionOptions(), outHtml) {}
+    }
 }

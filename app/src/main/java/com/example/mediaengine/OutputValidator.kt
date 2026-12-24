@@ -36,7 +36,7 @@ object OutputValidator {
             FileCategory.VIDEO -> {
                 if (tgt == "gif") {
                     validateImage(outputFile, "gif", head)
-                } else if (tgt in setOf("wav", "m4a", "aac", "mp3", "ogg", "flac")) {
+                } else if (tgt in setOf("wav", "m4a", "aac")) {
                     validateAudio(outputFile, tgt, head)
                 } else {
                     validateVideo(outputFile, tgt, head, expectAudioTrack)

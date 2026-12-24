@@ -47,4 +47,27 @@ class FormatDetectorTest {
     fun xmlAndYamlSources_areRejected() {
         FormatDetector.detect("config.xml", "application/xml")
     }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun avifImages_areRejected() {
+        val avifHeader = "\u0000\u0000\u0000\u0018ftypavif".toByteArray(Charsets.US_ASCII)
+        FormatDetector.detect("photo.avif", "image/avif", avifHeader)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun flvAndAviVideos_areRejected() {
+        val flvHeader = "FLV\u0001\u0005".toByteArray(Charsets.US_ASCII)
+        FormatDetector.detect("clip.flv", "video/x-flv", flvHeader)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun aviRiffVideo_isRejected() {
+        val aviHeader = "RIFF\u0000\u0000\u0000\u0000AVI ".toByteArray(Charsets.US_ASCII)
+        FormatDetector.detect("clip.avi", "video/x-msvideo", aviHeader)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun webaAudio_isRejected() {
+        FormatDetector.detect("audio.weba", "audio/webm")
+    }
 }

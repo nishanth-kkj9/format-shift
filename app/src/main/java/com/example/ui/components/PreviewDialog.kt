@@ -27,10 +27,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
@@ -44,10 +42,13 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -65,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -72,7 +74,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -90,15 +91,8 @@ import com.example.R
 import com.example.core.ConversionItem
 import com.example.core.FileCategory
 import com.example.core.FormatUtils
-import com.example.ui.theme.Amber400
-import com.example.ui.theme.Amber500
-import com.example.ui.theme.Emerald400
-import com.example.ui.theme.Emerald500
-import com.example.ui.theme.Indigo400
-import com.example.ui.theme.Indigo500
-import com.example.ui.theme.Indigo600
 import com.example.ui.theme.JetBrainsMonoFontFamily
-import com.example.ui.theme.LocalFormatShiftColors
+import com.example.ui.theme.LocalSemanticColors
 import kotlinx.coroutines.delay
 import java.io.File
 import kotlin.math.abs
@@ -112,7 +106,7 @@ fun PreviewDialog(
     onSave: () -> Unit,
     onShare: () -> Unit,
 ) {
-    val extra = LocalFormatShiftColors.current
+    val semantic = LocalSemanticColors.current
     val convertedSize = item.convertedSize ?: 0L
     val sizeDiff = convertedSize - item.originalSize
     val pctSaved = if (convertedSize > 0 && item.originalSize > 0) {
@@ -128,121 +122,96 @@ fun PreviewDialog(
                 .fillMaxWidth()
                 .widthIn(max = 600.dp)
                 .padding(16.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = if (extra.isDark) Color(0xFF0F172A) else Color.White,
-            tonalElevation = 8.dp
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 6.dp
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, extra.glassCardBorder, RoundedCornerShape(24.dp))
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 // Header
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                        .padding(start = 20.dp, end = 8.dp, top = 14.dp, bottom = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Indigo500.copy(alpha = 0.2f)),
-                            contentAlignment = Alignment.Center
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(40.dp)
                         ) {
-                            Icon(Icons.Rounded.Visibility, contentDescription = null, tint = extra.accentIndigo)
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Visibility, contentDescription = null)
+                            }
                         }
                         Column {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = item.name,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = extra.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                Icon(
-                                    Icons.AutoMirrored.Rounded.ArrowForward,
-                                    contentDescription = null,
-                                    tint = extra.textMuted,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = item.targetFormat.uppercase(),
-                                    fontWeight = FontWeight.Black,
-                                    fontSize = 13.sp,
-                                    color = extra.accentIndigo
-                                )
-                            }
                             Text(
-                                text = "Live Quality & Format Comparison",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = extra.textMuted
+                                text = "${item.name} → ${item.targetFormat.uppercase()}",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "Output comparison",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onDismiss),
-                        contentAlignment = Alignment.Center
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Icon(
                             Icons.Rounded.Close,
                             contentDescription = stringResource(R.string.cd_close),
-                            tint = extra.textMuted
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
 
-                HorizontalDivider(color = extra.glassCardBorder)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 // Stats Bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(extra.glassInputBg)
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     StatColumn(
-                        label = "ORIGINAL",
+                        label = "Original",
                         value = "${FormatUtils.formatBytes(item.originalSize)} (${item.originalExtension.uppercase()})",
-                        valueColor = extra.textPrimary,
+                        valueColor = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f)
                     )
                     StatColumn(
-                        label = "CONVERTED",
+                        label = "Converted",
                         value = "${FormatUtils.formatBytes(convertedSize)} (${item.targetFormat.uppercase()})",
-                        valueColor = Emerald400,
+                        valueColor = semantic.success,
                         modifier = Modifier.weight(1f)
                     )
                     StatColumn(
-                        label = "SIZE DELTA",
+                        label = "Difference",
                         value = if (pctSaved > 0) "Saved $pctSaved% (${FormatUtils.formatBytes(abs(sizeDiff))})"
                         else "$pctSaved% diff",
-                        valueColor = if (pctSaved > 0) Emerald400 else Amber400,
+                        valueColor = if (pctSaved > 0) semantic.success else semantic.warning,
                         modifier = Modifier.weight(1f)
                     )
                 }
 
-                HorizontalDivider(color = extra.glassCardBorder)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                // Main Comparison Body
+                // Comparison Body
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -261,7 +230,7 @@ fun PreviewDialog(
                         }
                         item.category == FileCategory.AUDIO ||
                             (item.category == FileCategory.VIDEO &&
-                                item.targetFormat.lowercase() in setOf("wav", "m4a", "aac", "mp3", "ogg", "flac")) -> {
+                                item.targetFormat.lowercase() in setOf("wav", "m4a", "aac")) -> {
                             AudioComparePreview(
                                 originalUri = item.sourceUri,
                                 convertedFile = convertedFile,
@@ -281,39 +250,43 @@ fun PreviewDialog(
                                     Icon(
                                         Icons.Rounded.Code,
                                         contentDescription = null,
-                                        tint = Emerald400,
-                                        modifier = Modifier.size(16.dp)
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                     Text(
-                                        "Converted Output Snippet",
+                                        "Converted Output Preview",
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = extra.textPrimary
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
-                                Box(
+                                Surface(
+                                    shape = MaterialTheme.shapes.medium,
+                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(260.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(extra.codeTerminalBg)
-                                        .border(1.dp, extra.glassCardBorder, RoundedCornerShape(14.dp))
-                                        .verticalScroll(rememberScrollState())
-                                        .padding(14.dp)
                                 ) {
-                                    Text(
-                                        text = textSnippet.ifBlank { "Formatted file output generated successfully." },
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontSize = 12.sp,
-                                        color = extra.codeTerminalText,
-                                        lineHeight = 18.sp
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(14.dp)
+                                    ) {
+                                        Text(
+                                            text = textSnippet.ifBlank { "Formatted file output generated successfully." },
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            lineHeight = 18.sp
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                HorizontalDivider(color = extra.glassCardBorder)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 // Footer Actions
                 Row(
@@ -323,36 +296,30 @@ fun PreviewDialog(
                     horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Button(
+                    FilledTonalButton(
                         onClick = onShare,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Indigo600,
-                            contentColor = Color.White
-                        ),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
-                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Share", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("Share")
                     }
 
                     Button(
                         onClick = onSave,
-                        shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Emerald500,
-                            contentColor = Color.White
+                            containerColor = semantic.success,
+                            contentColor = semantic.onSuccess,
                         ),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("preview_save_button")
                     ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Save File", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("Save File")
                     }
                 }
             }
@@ -362,19 +329,15 @@ fun PreviewDialog(
 
 @Composable
 private fun StatColumn(label: String, value: String, valueColor: Color, modifier: Modifier = Modifier) {
-    val extra = LocalFormatShiftColors.current
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             text = label,
-            fontSize = 9.sp,
-            fontWeight = FontWeight.Bold,
-            color = extra.textMuted,
-            letterSpacing = 0.6.sp
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
             text = value,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.labelLarge,
             color = valueColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -389,7 +352,6 @@ private fun ImageSplitSliderPreview(
     originalExt: String,
     targetExt: String,
 ) {
-    val extra = LocalFormatShiftColors.current
     var sliderFraction by remember { mutableFloatStateOf(0.5f) }
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
@@ -403,9 +365,9 @@ private fun ImageSplitSliderPreview(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(270.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(extra.glassInputBg)
-                .border(1.dp, extra.glassCardBorder, RoundedCornerShape(16.dp))
+                .clip(MaterialTheme.shapes.medium)
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
                 .pointerInput(Unit) {
                     detectTapGestures(
                         onDoubleTap = {
@@ -479,7 +441,6 @@ private fun ImageSplitSliderPreview(
                 )
             }
 
-            // Vertical divider + handle
             Box(
                 modifier = Modifier
                     .offset { IntOffset(dividerX - 2, 0) }
@@ -496,81 +457,86 @@ private fun ImageSplitSliderPreview(
                     .align(Alignment.CenterStart)
                     .size(32.dp)
                     .clip(CircleShape)
-                    .background(Color.White)
-                    .border(1.dp, Indigo400, CircleShape),
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(1.dp, MaterialTheme.colorScheme.primary, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     Icons.Rounded.SwapHoriz,
                     contentDescription = "Drag split handle",
-                    tint = Indigo600,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp)
                 )
             }
 
-            // Corner Labels
-            Box(
+            Surface(
+                shape = MaterialTheme.shapes.extraSmall,
+                color = Color.Black.copy(alpha = 0.72f),
+                contentColor = Color.White,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(10.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color.Black.copy(alpha = 0.7f))
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
                 Text(
                     "BEFORE (${originalExt.uppercase()})",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                 )
             }
-            Box(
+            Surface(
+                shape = MaterialTheme.shapes.extraSmall,
+                color = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(10.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Indigo600.copy(alpha = 0.9f))
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
                 Text(
                     "AFTER (${targetExt.uppercase()})",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                 )
             }
 
             if (abs(sliderFraction - 0.5f) > 0.08f) {
-                Box(
+                Surface(
+                    shape = MaterialTheme.shapes.extraSmall,
+                    color = Color.Black.copy(alpha = 0.72f),
+                    contentColor = Color.White,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(10.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.Black.copy(alpha = 0.72f))
                         .clickable { sliderFraction = 0.5f }
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
-                    Text("Center 50%", fontSize = 10.sp, color = Color.White)
+                    Text(
+                        "Center 50%",
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
                 }
             }
 
             if (zoomScale > 1.05f) {
-                Row(
+                Surface(
+                    shape = MaterialTheme.shapes.extraSmall,
+                    color = Color.Black.copy(alpha = 0.72f),
+                    contentColor = Color.White,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(10.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.Black.copy(alpha = 0.72f))
                         .clickable {
                             zoomScale = 1f
                             panOffset = Offset.Zero
                         }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(Icons.Rounded.ZoomIn, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
-                    Text("${String.format("%.1f", zoomScale)}× Reset", fontSize = 10.sp, color = Color.White)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Icons.Rounded.ZoomIn, contentDescription = null, modifier = Modifier.size(12.dp))
+                        Text("${String.format("%.1f", zoomScale)}× Reset", style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
         }
@@ -578,7 +544,7 @@ private fun ImageSplitSliderPreview(
         Text(
             text = "Drag horizontally to compare, pinch or double-tap to zoom.",
             style = MaterialTheme.typography.bodySmall,
-            color = extra.textMuted
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
@@ -590,17 +556,18 @@ private fun AudioComparePreview(
     originalExt: String,
     targetExt: String,
 ) {
+    val semantic = LocalSemanticColors.current
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         AudioMiniPlayerCard(
-            title = "Original Track (${originalExt.uppercase()})",
+            title = "Original (${originalExt.uppercase()})",
             uri = originalUri,
-            accent = Indigo400
+            accent = MaterialTheme.colorScheme.primary
         )
         convertedFile?.let { file ->
             AudioMiniPlayerCard(
-                title = "Converted Output (${targetExt.uppercase()})",
+                title = "Converted (${targetExt.uppercase()})",
                 uri = Uri.fromFile(file),
-                accent = Emerald400
+                accent = semantic.success
             )
         }
     }
@@ -612,7 +579,6 @@ private fun AudioMiniPlayerCard(
     uri: Uri,
     accent: Color,
 ) {
-    val extra = LocalFormatShiftColors.current
     val context = LocalContext.current
     var isPlaying by remember(uri) { mutableStateOf(false) }
     var isPrepared by remember(uri) { mutableStateOf(false) }
@@ -673,94 +639,91 @@ private fun AudioMiniPlayerCard(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(extra.glassInputBg)
-            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+    OutlinedCard(
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(Icons.Rounded.Audiotrack, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
-            Text(title, style = MaterialTheme.typography.titleSmall, color = extra.textPrimary)
-        }
-
-        if (playbackError != null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Rounded.Info, contentDescription = null, tint = Amber400, modifier = Modifier.size(16.dp))
-                Text(
-                    text = playbackError!!,
-                    fontSize = 11.sp,
-                    color = Amber400
-                )
+                Icon(Icons.Rounded.Audiotrack, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                Text(title, style = MaterialTheme.typography.titleSmall)
             }
-        } else {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(if (isPrepared) accent else accent.copy(alpha = 0.45f))
-                        .clickable(enabled = isPrepared) {
-                            try {
-                                if (isPlaying) {
-                                    player.pause()
-                                    isPlaying = false
-                                } else {
-                                    player.start()
-                                    isPlaying = true
-                                }
-                            } catch (_: Exception) {
-                                playbackError = "Preview playback failed on this device."
-                            }
-                        },
-                    contentAlignment = Alignment.Center
+
+            if (playbackError != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause" else "Play",
-                        tint = Color.White
+                    Icon(Icons.Rounded.Info, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                    Text(
+                        text = playbackError!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    LinearProgressIndicator(
-                        progress = { progress },
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp)),
-                        color = accent,
-                        trackColor = extra.glassCardBorder
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .minimumInteractiveComponentSize()
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(if (isPrepared) accent else accent.copy(alpha = 0.45f))
+                            .clickable(enabled = isPrepared) {
+                                try {
+                                    if (isPlaying) {
+                                        player.pause()
+                                        isPlaying = false
+                                    } else {
+                                        player.start()
+                                        isPlaying = true
+                                    }
+                                } catch (_: Exception) {
+                                    playbackError = "Preview playback failed on this device."
+                                }
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            FormatUtils.formatDuration(currentMs.toLong()),
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 10.sp,
-                            color = extra.textMuted
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (isPlaying) "Pause" else "Play",
+                            tint = Color.White
                         )
-                        Text(
-                            FormatUtils.formatDuration(durationMs.toLong()),
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 10.sp,
-                            color = extra.textMuted
+                    }
+
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            strokeCap = StrokeCap.Round,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp),
+                            color = accent,
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                FormatUtils.formatDuration(currentMs.toLong()),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                FormatUtils.formatDuration(durationMs.toLong()),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -770,7 +733,7 @@ private fun AudioMiniPlayerCard(
 
 @Composable
 private fun VideoPlayerPreview(convertedFile: File?, fallbackUri: Uri) {
-    val extra = LocalFormatShiftColors.current
+    val semantic = LocalSemanticColors.current
     val context = LocalContext.current
     val mediaUri = convertedFile?.let { Uri.fromFile(it) } ?: fallbackUri
     var playbackError by remember(mediaUri) { mutableStateOf<String?>(null) }
@@ -794,18 +757,20 @@ private fun VideoPlayerPreview(convertedFile: File?, fallbackUri: Uri) {
     }
 
     if (playbackError != null) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(Amber500.copy(alpha = 0.14f))
-                .border(1.dp, Amber500.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = semantic.warningContainer,
+            contentColor = semantic.onWarningContainer,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Icon(Icons.Rounded.Info, contentDescription = null, tint = Amber400)
-            Text(playbackError!!, style = MaterialTheme.typography.bodySmall, color = extra.textPrimary)
+            Row(
+                modifier = Modifier.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(Icons.Rounded.Info, contentDescription = null)
+                Text(playbackError!!, style = MaterialTheme.typography.bodySmall)
+            }
         }
     } else {
         AndroidView(
@@ -818,7 +783,7 @@ private fun VideoPlayerPreview(convertedFile: File?, fallbackUri: Uri) {
             modifier = Modifier
                 .fillMaxWidth()
                 .height(250.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(MaterialTheme.shapes.medium)
                 .background(Color.Black)
         )
     }

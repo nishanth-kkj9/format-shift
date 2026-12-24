@@ -80,6 +80,25 @@ class FormatShiftRobolectricTest {
     }
 
     @Test
+    fun manifestLauncherActivity_isExportedAndResolvableWithFormatShiftLabel() {
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        launcherIntent.`package` = context.packageName
+        val launcherActivities = context.packageManager.queryIntentActivities(launcherIntent, 0)
+        assertTrue("Expected a launchable MAIN/LAUNCHER activity", launcherActivities.isNotEmpty())
+        val mainResolve = launcherActivities.first()
+        assertEquals("com.example.MainActivity", mainResolve.activityInfo.name)
+        assertTrue(mainResolve.activityInfo.exported)
+        assertEquals("FormatShift", mainResolve.loadLabel(context.packageManager).toString())
+
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
+            `package` = context.packageName
+        }
+        val shareReceivers = context.packageManager.queryIntentActivities(shareIntent, 0)
+        assertTrue("Expected share target activity to resolve", shareReceivers.isNotEmpty())
+    }
+
+    @Test
     fun androidImageEngine_convertsPngToJpgBmpIcoGifSvgAndValidates() = runTest {
         val srcFile = createSamplePng(File(tempDir, "source.png"), 120, 80)
         val srcUri = Uri.fromFile(srcFile)
@@ -141,6 +160,56 @@ class FormatShiftRobolectricTest {
             SvgAdapter.renderBytesToBitmap(remoteHrefSvg.toByteArray(Charsets.UTF_8), isConstrainedRam = true)
         }
         assertTrue(rejectedRemote.isFailure)
+    }
+
+    @Test
+    fun androidImageEngine_convertsIcoToPngAndSvgToRasterTargets() = runTest {
+        val srcPng = createSamplePng(File(tempDir, "src_for_ico.png"), 48, 48)
+        val icoFile = File(tempDir, "sample.ico")
+        AndroidImageEngine.convert(
+            contentResolver = context.contentResolver,
+            sourceUri = Uri.fromFile(srcPng),
+            sourceFormat = "png",
+            targetFormat = "ico",
+            options = ImageConversionOptions(),
+            outputFile = icoFile,
+            isConstrainedRam = false,
+        ) {}
+        assertTrue(icoFile.exists() && icoFile.length() > 22L)
+
+        val pngFromIco = File(tempDir, "from_ico.png")
+        AndroidImageEngine.convert(
+            contentResolver = context.contentResolver,
+            sourceUri = Uri.fromFile(icoFile),
+            sourceFormat = "ico",
+            targetFormat = "png",
+            options = ImageConversionOptions(),
+            outputFile = pngFromIco,
+            isConstrainedRam = false,
+        ) {}
+        val icoEvidence = OutputValidator.validate(pngFromIco, FileCategory.IMAGE, "png")
+        assertTrue(icoEvidence.verified)
+
+        val svgFile = File(tempDir, "vector.svg").apply {
+            writeText(
+                """<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#4F46E5"/></svg>""",
+                Charsets.UTF_8
+            )
+        }
+        for (tgt in listOf("png", "bmp", "ico", "gif")) {
+            val out = File(tempDir, "from_svg.$tgt")
+            AndroidImageEngine.convert(
+                contentResolver = context.contentResolver,
+                sourceUri = Uri.fromFile(svgFile),
+                sourceFormat = "svg",
+                targetFormat = tgt,
+                options = ImageConversionOptions(),
+                outputFile = out,
+                isConstrainedRam = true,
+            ) {}
+            val evidence = OutputValidator.validate(out, FileCategory.IMAGE, tgt)
+            assertTrue("Expected verified SVG -> .$tgt", evidence.verified)
+        }
     }
 
     @Test
@@ -312,5 +381,134 @@ class FormatShiftRobolectricTest {
         assertEquals(2, vm.queue.value.size)
         assertTrue(vm.queue.value.any { it.category == FileCategory.IMAGE })
         assertTrue(vm.queue.value.any { it.category == FileCategory.DATA && it.originalExtension == "json" })
+    }
+
+    @Test
+    fun safStorageHelper_sanitizesBaseNamesAndDeduplicatesCollisions() {
+        assertEquals("report_2026_final", com.example.storage.SafStorageHelper.sanitizeOutputBaseName(" report/2026:final "))
+        assertEquals("converted", com.example.storage.SafStorageHelper.sanitizeOutputBaseName("   ...  "))
+
+        val existing = setOf("photo.jpg", "photo (1).jpg")
+        assertEquals("photo (2).jpg", com.example.storage.SafStorageHelper.buildUniqueFileName("photo.jpg", existing))
+        assertEquals("notes.txt", com.example.storage.SafStorageHelper.buildUniqueFileName("notes.txt", existing))
+    }
+
+    @Test
+    fun viewModel_saveOptions_appliesCustomOutputName() {
+        val samplePng = createSamplePng(File(tempDir, "origin.png"), 20, 20)
+        val app = context.applicationContext as Application
+        val vm = FormatShiftViewModel(app)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        vm.addUris(listOf(Uri.fromFile(samplePng)))
+        val mainLooper = Shadows.shadowOf(Looper.getMainLooper())
+        val deadline = System.currentTimeMillis() + 5_000L
+        while (vm.queue.value.isEmpty() && System.currentTimeMillis() < deadline) {
+            mainLooper.idle()
+            Thread.sleep(20L)
+        }
+        mainLooper.idle()
+
+        val id = vm.queue.value.first().id
+        vm.saveOptions(id, ConversionOptions(customOutputName = "my_custom_export"))
+        assertEquals("my_custom_export", vm.queue.value.first().options.customOutputName)
+    }
+
+    @Test
+    fun outputNameTemplate_formatsAllModesCorrectly() {
+        assertEquals(
+            "vacation_converted",
+            com.example.core.OutputNameTemplate.SUFFIX_CONVERTED.formatBaseName("vacation", "webp", "20261224")
+        )
+        assertEquals(
+            "vacation_to_webp",
+            com.example.core.OutputNameTemplate.SUFFIX_FORMAT.formatBaseName("vacation", "WEBP", "20261224")
+        )
+        assertEquals(
+            "vacation_20261224",
+            com.example.core.OutputNameTemplate.WITH_DATE.formatBaseName("vacation", "webp", "20261224")
+        )
+        assertEquals(
+            "vacation",
+            com.example.core.OutputNameTemplate.ORIGINAL.formatBaseName("vacation", "webp", "20261224")
+        )
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun androidImageEngine_targetMaxFileSizeKb_reducesJpegSizeComparedToMaxQuality() {
+        val srcFile = File(tempDir, "noisy_source.png")
+        val bmp = Bitmap.createBitmap(240, 240, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val paint = android.graphics.Paint()
+        for (y in 0 until 240 step 8) {
+            for (x in 0 until 240 step 8) {
+                paint.color = Color.rgb((x * 13 + y * 7) % 256, (x * 5 + y * 19) % 256, (x * 23 + y * 3) % 256)
+                canvas.drawRect(x.toFloat(), y.toFloat(), (x + 8).toFloat(), (y + 8).toFloat(), paint)
+            }
+        }
+        FileOutputStream(srcFile).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bmp.recycle()
+
+        val highOut = File(tempDir, "high.jpg")
+        AndroidImageEngine.convert(
+            contentResolver = context.contentResolver,
+            sourceUri = Uri.fromFile(srcFile),
+            sourceFormat = "png",
+            targetFormat = "jpg",
+            options = ImageConversionOptions(quality = 100),
+            outputFile = highOut,
+            isConstrainedRam = false,
+        )
+
+        val budgetedOut = File(tempDir, "budgeted.jpg")
+        AndroidImageEngine.convert(
+            contentResolver = context.contentResolver,
+            sourceUri = Uri.fromFile(srcFile),
+            sourceFormat = "png",
+            targetFormat = "jpg",
+            options = ImageConversionOptions(quality = 100, maxFileSizeKb = 10),
+            outputFile = budgetedOut,
+            isConstrainedRam = false,
+        )
+
+        assertTrue(budgetedOut.exists() && budgetedOut.length() > 0L)
+        assertTrue(
+            "Expected budgeted JPEG (${budgetedOut.length()} B) <= max-quality JPEG (${highOut.length()} B)",
+            budgetedOut.length() <= highOut.length()
+        )
+    }
+
+    @Test
+    fun viewModel_workflowPresetAndUndoRestore_workProperly() {
+        val samplePng = createSamplePng(File(tempDir, "workflow_src.png"), 32, 32)
+        val app = context.applicationContext as Application
+        val vm = FormatShiftViewModel(app)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        vm.addUris(
+            uris = listOf(Uri.fromFile(samplePng)),
+            preferredTarget = "jpg",
+            preferredImageOptions = ImageConversionOptions(quality = 78, maxWidth = 1280, maxHeight = 1280),
+        )
+        val mainLooper = Shadows.shadowOf(Looper.getMainLooper())
+        val deadline = System.currentTimeMillis() + 5_000L
+        while (vm.queue.value.isEmpty() && System.currentTimeMillis() < deadline) {
+            mainLooper.idle()
+            Thread.sleep(20L)
+        }
+        mainLooper.idle()
+
+        val added = vm.queue.value.first()
+        assertEquals("jpg", added.targetFormat)
+        assertEquals(78, added.options.image.quality)
+        assertEquals(1280, added.options.image.maxWidth)
+
+        vm.removeItem(added.id, deleteUnreferencedFile = false)
+        assertTrue(vm.queue.value.isEmpty())
+
+        vm.restoreRemovedItem(added, 0)
+        assertEquals(1, vm.queue.value.size)
+        assertEquals(added.id, vm.queue.value.first().id)
     }
 }

@@ -8,9 +8,11 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.ThemeMode
 import com.example.ui.FormatShiftScreen
 import com.example.ui.FormatShiftViewModel
 import com.example.ui.theme.FormatShiftTheme
@@ -26,7 +28,14 @@ class MainActivity : ComponentActivity() {
             viewModel.handleIncomingIntent(intent)
         }
         setContent {
-            val isDark by viewModel.isDarkTheme.collectAsStateWithLifecycle()
+            val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+            val dynamicColorEnabled by viewModel.dynamicColorEnabled.collectAsStateWithLifecycle()
+            val systemDark = isSystemInDarkTheme()
+            val isDark = when (themeMode) {
+                ThemeMode.SYSTEM -> systemDark
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+            }
 
             LaunchedEffect(isDark) {
                 enableEdgeToEdge(
@@ -43,8 +52,14 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            FormatShiftTheme(darkTheme = isDark) {
-                FormatShiftScreen(viewModel = viewModel)
+            FormatShiftTheme(
+                darkTheme = isDark,
+                dynamicColor = dynamicColorEnabled,
+            ) {
+                FormatShiftScreen(
+                    viewModel = viewModel,
+                    resolvedDarkTheme = isDark,
+                )
             }
         }
     }

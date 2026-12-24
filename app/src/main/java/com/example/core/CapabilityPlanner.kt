@@ -7,14 +7,13 @@ data class MatrixAuditRow(
     val sourceFormat: String,
     val targetFormat: String,
     val decision: CapabilityDecision,
-    val legacyWebEngine: LegacyWebEngine,
 )
 
 /**
  * Pure Kotlin runtime capability planner.
  *
- * UI and ViewModel code must consult [CapabilityPlanner] instead of guessing codec
- * availability or building engine commands directly.
+ * UI and ViewModel code consult [CapabilityPlanner] to determine native on-device
+ * engine routing, codec availability, and low-RAM warnings.
  */
 object CapabilityPlanner {
 
@@ -31,6 +30,7 @@ object CapabilityPlanner {
         fileSizeBytes: Long = 0L,
         sourceDimensions: Dimensions? = null,
         activeHeavyJobs: Int = 0,
+        sourceHasAudio: Boolean? = null,
     ): CapabilityDecision {
         val src = sourceFormat.lowercase()
         val tgt = targetFormat.lowercase()
@@ -51,7 +51,7 @@ object CapabilityPlanner {
 
         if (ConversionRegistry.isExcluded(category, src, tgt)) {
             val detail = if (category == FileCategory.IMAGE && src == "svg") {
-                "SVG sources are excluded from FFmpeg / $tgt raster exports per FormatShift contract."
+                "SVG -> SVG is omitted to preserve vector sources."
             } else {
                 "$src cannot be converted to $tgt (HTML -> Markdown is excluded)."
             }
@@ -62,7 +62,6 @@ object CapabilityPlanner {
             )
         }
 
-        // Check storage headroom when staging/encoding media or large data files
         val estimatedNeeded = max(MIN_CACHE_HEADROOM_BYTES, fileSizeBytes * 2L + 4L * 1024L * 1024L)
         if (device.freeCacheBytes in 1L until estimatedNeeded) {
             return CapabilityDecision(
@@ -99,7 +98,7 @@ object CapabilityPlanner {
 
             FileCategory.IMAGE -> planImage(src, tgt, device, lowRamNote)
             FileCategory.AUDIO -> planAudio(src, tgt, device, lowRamNote)
-            FileCategory.VIDEO -> planVideo(src, tgt, device, lowRamNote)
+            FileCategory.VIDEO -> planVideo(tgt, device, lowRamNote, sourceHasAudio)
         }
     }
 
@@ -111,49 +110,16 @@ object CapabilityPlanner {
     ): CapabilityDecision {
         if (src == "svg") {
             return when (tgt) {
-                "png", "jpg", "jpeg", "webp", "svg" -> CapabilityDecision(
+                "png", "jpg", "jpeg", "webp", "bmp", "ico", "gif" -> CapabilityDecision(
                     engine = EngineType.SVG_RENDERER,
-                    status = CapabilityStatus.BETA,
-                    reason = "AndroidSVG static vector renderer (external URLs/scripts blocked; SVG filters unsupported).",
+                    status = CapabilityStatus.STABLE,
+                    reason = "AndroidSVG offline vector rasterizer (external URLs/scripts blocked).",
                     lowRamWarning = lowRamNote,
                 )
                 else -> CapabilityDecision(
                     engine = EngineType.UNSUPPORTED,
                     status = CapabilityStatus.UNSUPPORTED,
                     reason = "SVG -> $tgt is excluded."
-                )
-            }
-        }
-
-        if (src == "avif") {
-            // AVIF input is routed through AndroidImageEngine/BitmapFactory, not FFmpeg.
-            // A generic AV1 MediaCodec or optional FFmpeg decoder does not make that route usable.
-            val hasPlatformAvifDecode = device.apiLevel >= 31
-            if (!hasPlatformAvifDecode) {
-                return CapabilityDecision(
-                    engine = EngineType.UNSUPPORTED,
-                    status = CapabilityStatus.DEVICE_UNAVAILABLE,
-                    reason = "AVIF input currently requires Android 12+ (API 31) platform image decoding; the Android 11 image route cannot use the optional FFmpeg AV1 decoder (current API ${device.apiLevel}).",
-                    runtimeProbeDetail = "API ${device.apiLevel}, AV1 decoder absent"
-                )
-            }
-        }
-
-        if (tgt == "avif") {
-            val hasFfmpegAvifEncode = device.ffmpegAvailable && ("libaom-av1" in device.ffmpegEncoders || "libsvtav1" in device.ffmpegEncoders)
-            return if (hasFfmpegAvifEncode) {
-                CapabilityDecision(
-                    engine = EngineType.LOCAL_FFMPEG,
-                    status = CapabilityStatus.EXPERIMENTAL,
-                    reason = "AVIF encoding via local FFmpegKitNext AV1 encoder.",
-                    lowRamWarning = lowRamNote ?: "AVIF software encoding is CPU-intensive on mobile.",
-                )
-            } else {
-                CapabilityDecision(
-                    engine = EngineType.UNSUPPORTED,
-                    status = CapabilityStatus.DEVICE_UNAVAILABLE,
-                    reason = "AVIF image muxing/encoding requires a locally built FFmpegKitNext AAR with AV1/AVIF support (Android Bitmap.compress has no AVIF encoder).",
-                    runtimeProbeDetail = "API ${device.apiLevel}, FFmpeg AVIF encoder absent"
                 )
             }
         }
@@ -169,11 +135,7 @@ object CapabilityPlanner {
         return when (tgt) {
             "jpg", "jpeg", "png", "webp" -> CapabilityDecision(
                 engine = EngineType.ANDROID_IMAGE,
-                status = if (src in setOf("png", "jpg", "jpeg", "webp", "bmp", "gif", "ico")) {
-                    CapabilityStatus.STABLE
-                } else {
-                    CapabilityStatus.BETA
-                },
+                status = CapabilityStatus.STABLE,
                 reason = "Native Android Bitmap bounds-first decode & $tgt encoder (EXIF stripped).",
                 lowRamWarning = lowRamNote,
             )
@@ -197,9 +159,6 @@ object CapabilityPlanner {
         }
     }
 
-    private fun hasFfmpegEncoder(device: DeviceCapabilities, encoder: String): Boolean =
-        device.ffmpegAvailable && encoder in device.ffmpegEncoders
-
     private fun planAudio(
         src: String,
         tgt: String,
@@ -208,94 +167,41 @@ object CapabilityPlanner {
     ): CapabilityDecision {
         val sourceMime = audioSourceMime(src)
         val hasDeviceDecode = src == "wav" || sourceMime in device.decoderMimes ||
-            (src == "weba" && ("audio/opus" in device.decoderMimes || "audio/vorbis" in device.decoderMimes))
-        val decoders = device.ffmpegDecoders
-        val hasFfmpegDecode = device.ffmpegAvailable && when (src) {
-            "mp3" -> "mp3" in decoders || "mp3float" in decoders
-            "wav" -> decoders.any { it.startsWith("pcm_") }
-            "ogg" -> "vorbis" in decoders || "opus" in decoders || "flac" in decoders
-            "aac" -> "aac" in decoders
-            "m4a" -> "aac" in decoders || "alac" in decoders
-            "flac" -> "flac" in decoders
-            "weba" -> "opus" in decoders || "vorbis" in decoders
-            else -> decoders.isNotEmpty()
-        }
+            (src == "ogg" && ("audio/vorbis" in device.decoderMimes || "audio/opus" in device.decoderMimes))
 
-        if (!hasDeviceDecode && !hasFfmpegDecode) {
+        if (!hasDeviceDecode) {
             return CapabilityDecision(
                 engine = EngineType.UNSUPPORTED,
                 status = CapabilityStatus.DEVICE_UNAVAILABLE,
-                reason = "No device MediaCodec or local FFmpeg decoder is available for .$src ($sourceMime).",
+                reason = "No on-device MediaCodec decoder is available for .$src ($sourceMime).",
                 runtimeProbeDetail = "Missing decoder: $sourceMime"
             )
         }
 
         return when (tgt) {
-            "wav" -> when {
-                hasDeviceDecode -> CapabilityDecision(
-                    engine = EngineType.MEDIA3_MEDIACODEC,
-                    status = CapabilityStatus.BETA,
-                    reason = "Device MediaCodec PCM decode to a local RIFF WAV writer.",
-                    lowRamWarning = lowRamNote,
-                    runtimeProbeDetail = "Decode: $sourceMime",
-                )
-                hasFfmpegDecode && hasFfmpegEncoder(device, "pcm_s16le") -> CapabilityDecision(
-                    engine = EngineType.LOCAL_FFMPEG,
-                    status = CapabilityStatus.BETA,
-                    reason = "Local FFmpegKitNext PCM WAV conversion.",
-                    lowRamWarning = lowRamNote,
-                )
-                else -> CapabilityDecision(
-                    engine = EngineType.UNSUPPORTED,
-                    status = CapabilityStatus.DEVICE_UNAVAILABLE,
-                    reason = "No compatible WAV output encoder is available."
-                )
-            }
+            "wav" -> CapabilityDecision(
+                engine = EngineType.MEDIA3_MEDIACODEC,
+                status = CapabilityStatus.STABLE,
+                reason = "On-device MediaCodec PCM decode to RIFF WAV.",
+                lowRamWarning = lowRamNote,
+                runtimeProbeDetail = "Decode: $sourceMime",
+            )
 
             "m4a", "aac" -> {
                 val hasAacEncode = "audio/mp4a-latm" in device.encoderMimes
-                when {
-                    hasDeviceDecode && hasAacEncode -> CapabilityDecision(
+                if (hasAacEncode) {
+                    CapabilityDecision(
                         engine = EngineType.MEDIA3_MEDIACODEC,
-                        status = CapabilityStatus.BETA,
-                        reason = "On-device MediaCodec AAC-LC encoding for " + tgt.uppercase() + ".",
+                        status = CapabilityStatus.STABLE,
+                        reason = "On-device MediaCodec AAC-LC encoding for ${tgt.uppercase()}.",
                         lowRamWarning = lowRamNote,
                         runtimeProbeDetail = "Encode: audio/mp4a-latm",
-                    )
-                    hasFfmpegDecode && hasFfmpegEncoder(device, "aac") -> CapabilityDecision(
-                        engine = EngineType.LOCAL_FFMPEG,
-                        status = CapabilityStatus.BETA,
-                        reason = "Local FFmpegKitNext AAC encoding.",
-                        lowRamWarning = lowRamNote,
-                    )
-                    else -> CapabilityDecision(
-                        engine = EngineType.UNSUPPORTED,
-                        status = CapabilityStatus.DEVICE_UNAVAILABLE,
-                        reason = "No compatible AAC encoder and source decoder are available."
-                    )
-                }
-            }
-
-            "mp3", "ogg", "flac" -> {
-                val encoder = when (tgt) {
-                    "mp3" -> "libmp3lame"
-                    "ogg" -> "libvorbis"
-                    else -> "flac"
-                }
-                if (hasFfmpegDecode && hasFfmpegEncoder(device, encoder)) {
-                    CapabilityDecision(
-                        engine = EngineType.LOCAL_FFMPEG,
-                        status = CapabilityStatus.BETA,
-                        reason = "Local FFmpegKitNext " + encoder + " audio encoding.",
-                        lowRamWarning = lowRamNote,
-                        runtimeProbeDetail = "Encoder: $encoder",
                     )
                 } else {
                     CapabilityDecision(
                         engine = EngineType.UNSUPPORTED,
                         status = CapabilityStatus.DEVICE_UNAVAILABLE,
-                        reason = tgt.uppercase() + " encoding requires the local FFmpegKitNext " + encoder + " encoder and a compatible source decoder.",
-                        runtimeProbeDetail = "Required encoder: $encoder"
+                        reason = "On-device AAC encoder (audio/mp4a-latm) is unavailable on this device."
                     )
                 }
             }
@@ -309,158 +215,59 @@ object CapabilityPlanner {
     }
 
     private fun planVideo(
-        src: String,
         tgt: String,
         device: DeviceCapabilities,
         lowRamNote: String?,
+        sourceHasAudio: Boolean?,
     ): CapabilityDecision {
-        val needsFfmpegContainer = src in setOf("flv", "avi")
-        val ffmpegAvailable = device.ffmpegAvailable && device.ffmpegDecoders.isNotEmpty()
-        if (needsFfmpegContainer && !ffmpegAvailable) {
-            return CapabilityDecision(
-                engine = EngineType.UNSUPPORTED,
-                status = CapabilityStatus.DEVICE_UNAVAILABLE,
-                reason = "." + src.uppercase() + " input requires a local FFmpeg demuxer; this optional engine is not available.",
-                runtimeProbeDetail = "Requires FFmpeg container demuxer for .$src"
-            )
-        }
-
         val hasH264Encode = "video/avc" in device.encoderMimes
         val hasAacEncode = "audio/mp4a-latm" in device.encoderMimes
-        val hasMpeg4 = hasFfmpegEncoder(device, "mpeg4")
-        val hasAacFfmpeg = hasFfmpegEncoder(device, "aac")
-        val hasMp3Ffmpeg = hasFfmpegEncoder(device, "libmp3lame")
-        val hasWebmVideo = hasFfmpegEncoder(device, "libvpx-vp9") || hasFfmpegEncoder(device, "libvpx")
-        val hasWebmAudio = hasFfmpegEncoder(device, "libopus")
 
         return when (tgt) {
-            "mp4" -> when {
-                !needsFfmpegContainer && hasH264Encode && hasAacEncode -> CapabilityDecision(
+            "mp4" -> if (hasH264Encode && hasAacEncode) {
+                CapabilityDecision(
                     engine = EngineType.MEDIA3_MEDIACODEC,
-                    status = CapabilityStatus.BETA,
+                    status = CapabilityStatus.STABLE,
                     reason = "Media3 Transformer with on-device H.264 and AAC encoders.",
                     lowRamWarning = lowRamNote,
                     runtimeProbeDetail = "Encoders: video/avc + audio/mp4a-latm",
                 )
-                ffmpegAvailable && hasMpeg4 && hasAacFfmpeg -> CapabilityDecision(
-                    engine = EngineType.LOCAL_FFMPEG,
-                    status = CapabilityStatus.BETA,
-                    reason = "Local FFmpeg MP4 muxer with MPEG-4 Part 2 video and AAC audio.",
-                    lowRamWarning = lowRamNote,
-                    runtimeProbeDetail = "Encoders: mpeg4 + aac",
-                )
-                else -> CapabilityDecision(
-                    engine = EngineType.UNSUPPORTED,
-                    status = CapabilityStatus.DEVICE_UNAVAILABLE,
-                    reason = "MP4 requires a compatible Media3 H.264/AAC path or local FFmpeg mpeg4/AAC encoders."
-                )
-            }
-
-            "mov" -> if (ffmpegAvailable && hasMpeg4 && hasAacFfmpeg) {
-                CapabilityDecision(
-                    engine = EngineType.LOCAL_FFMPEG,
-                    status = CapabilityStatus.BETA,
-                    reason = "Local FFmpegKitNext QuickTime MOV muxer.",
-                    lowRamWarning = lowRamNote,
-                    runtimeProbeDetail = "Encoders: mpeg4 + aac; muxer: mov",
-                )
             } else {
                 CapabilityDecision(
                     engine = EngineType.UNSUPPORTED,
                     status = CapabilityStatus.DEVICE_UNAVAILABLE,
-                    reason = "True QuickTime MOV output requires the local FFmpeg MOV muxer and compatible encoders."
+                    reason = "MP4 transcoding requires on-device H.264 (video/avc) and AAC encoders."
                 )
             }
 
-            "webm" -> if (ffmpegAvailable && hasWebmVideo && hasWebmAudio) {
-                CapabilityDecision(
-                    engine = EngineType.LOCAL_FFMPEG,
-                    status = CapabilityStatus.BETA,
-                    reason = "Local FFmpegKitNext WebM muxer with libvpx and libopus.",
-                    lowRamWarning = lowRamNote,
-                    runtimeProbeDetail = "Encoders: libvpx + libopus; muxer: webm",
-                )
-            } else {
-                CapabilityDecision(
-                    engine = EngineType.UNSUPPORTED,
-                    status = CapabilityStatus.DEVICE_UNAVAILABLE,
-                    reason = "WebM output requires local FFmpeg libvpx and libopus encoders; Media3 MP4 output is not a WebM substitute."
-                )
-            }
+            "gif" -> CapabilityDecision(
+                engine = EngineType.MEDIA3_MEDIACODEC,
+                status = CapabilityStatus.BETA,
+                reason = "Bounded frame-by-frame animated GIF clip (maximum 8 seconds / 80 frames).",
+                lowRamWarning = lowRamNote,
+            )
 
-            "mkv" -> if (ffmpegAvailable && hasMpeg4 && hasAacFfmpeg) {
-                CapabilityDecision(
-                    engine = EngineType.LOCAL_FFMPEG,
-                    status = CapabilityStatus.BETA,
-                    reason = "Local FFmpeg Matroska muxer with MPEG-4 video and AAC audio.",
-                    lowRamWarning = lowRamNote,
-                )
-            } else {
-                CapabilityDecision(
-                    engine = EngineType.UNSUPPORTED,
-                    status = CapabilityStatus.DEVICE_UNAVAILABLE,
-                    reason = "MKV output requires local FFmpeg MPEG-4 video and AAC encoders."
-                )
-            }
-
-            "avi" -> if (ffmpegAvailable && hasMpeg4 && hasMp3Ffmpeg) {
-                CapabilityDecision(
-                    engine = EngineType.LOCAL_FFMPEG,
-                    status = CapabilityStatus.BETA,
-                    reason = "Local FFmpeg AVI muxer with MPEG-4 video and MP3 audio.",
-                    lowRamWarning = lowRamNote,
-                )
-            } else {
-                CapabilityDecision(
-                    engine = EngineType.UNSUPPORTED,
-                    status = CapabilityStatus.DEVICE_UNAVAILABLE,
-                    reason = "AVI output requires local FFmpeg MPEG-4 video and LAME MP3 encoders."
-                )
-            }
-
-            "gif" -> if (!needsFfmpegContainer || (ffmpegAvailable && hasFfmpegEncoder(device, "gif"))) {
-                CapabilityDecision(
-                    engine = if (needsFfmpegContainer) EngineType.LOCAL_FFMPEG else EngineType.MEDIA3_MEDIACODEC,
-                    status = CapabilityStatus.BETA,
-                    reason = "Bounded frame-by-frame animated GIF clip (maximum 8 seconds / 80 frames).",
-                    lowRamWarning = lowRamNote,
-                )
-            } else {
-                CapabilityDecision(
-                    engine = EngineType.UNSUPPORTED,
-                    status = CapabilityStatus.DEVICE_UNAVAILABLE,
-                    reason = "GIF conversion from .$src requires a supported local FFmpeg decoder and GIF encoder."
-                )
-            }
-
-            "wav", "m4a", "aac", "mp3", "ogg", "flac" -> {
-                val audioEncoder = when (tgt) {
-                    "wav" -> "pcm_s16le"
-                    "m4a", "aac" -> "aac"
-                    "mp3" -> "libmp3lame"
-                    "ogg" -> "libvorbis"
-                    else -> "flac"
+            "wav", "m4a", "aac" -> {
+                if (sourceHasAudio == false) {
+                    return CapabilityDecision(
+                        engine = EngineType.UNSUPPORTED,
+                        status = CapabilityStatus.UNSUPPORTED,
+                        reason = "This video contains no audio track to extract."
+                    )
                 }
-                val media3AudioTarget = tgt in setOf("wav", "m4a", "aac")
-                val media3CanEncode = tgt == "wav" || hasAacEncode
-                when {
-                    !needsFfmpegContainer && media3AudioTarget && media3CanEncode -> CapabilityDecision(
+                val canEncode = tgt == "wav" || hasAacEncode
+                if (canEncode) {
+                    CapabilityDecision(
                         engine = EngineType.MEDIA3_MEDIACODEC,
-                        status = CapabilityStatus.BETA,
-                        reason = "On-device video audio extraction to " + tgt.uppercase() + ".",
+                        status = CapabilityStatus.STABLE,
+                        reason = "On-device video audio extraction to ${tgt.uppercase()}.",
                         lowRamWarning = lowRamNote,
                     )
-                    ffmpegAvailable && hasFfmpegEncoder(device, audioEncoder) -> CapabilityDecision(
-                        engine = EngineType.LOCAL_FFMPEG,
-                        status = CapabilityStatus.BETA,
-                        reason = "Local FFmpegKitNext video audio extraction to " + tgt.uppercase() + ".",
-                        lowRamWarning = lowRamNote,
-                        runtimeProbeDetail = "Encoder: $audioEncoder",
-                    )
-                    else -> CapabilityDecision(
+                } else {
+                    CapabilityDecision(
                         engine = EngineType.UNSUPPORTED,
                         status = CapabilityStatus.DEVICE_UNAVAILABLE,
-                        reason = "Video audio extraction to .$tgt requires a compatible Media3 or local FFmpeg encoder."
+                        reason = "Audio extraction to .$tgt requires on-device AAC encoder."
                     )
                 }
             }
@@ -479,10 +286,19 @@ object CapabilityPlanner {
         device: DeviceCapabilities,
         options: ConversionOptions = ConversionOptions(),
         fileSizeBytes: Long = 0L,
+        sourceHasAudio: Boolean? = null,
     ): List<String> {
         return ConversionRegistry.getContractTargetsForSource(category, sourceFormat)
             .filter { tgt ->
-                plan(category, sourceFormat, tgt, device, options, fileSizeBytes).isRunnable
+                plan(
+                    category = category,
+                    sourceFormat = sourceFormat,
+                    targetFormat = tgt,
+                    device = device,
+                    options = options,
+                    fileSizeBytes = fileSizeBytes,
+                    sourceHasAudio = sourceHasAudio,
+                ).isRunnable
             }
     }
 
@@ -507,7 +323,6 @@ object CapabilityPlanner {
                 sourceFormat = pair.sourceFormat,
                 targetFormat = pair.targetFormat,
                 decision = plan(pair.category, pair.sourceFormat, pair.targetFormat, device),
-                legacyWebEngine = pair.legacyWebEngine,
             )
         }
     }
@@ -528,7 +343,7 @@ object CapabilityPlanner {
                 return "High-res image (${sourceDimensions.width}×${sourceDimensions.height}) will be decoded with bounds downsampling for 3 GB RAM safety."
             }
         }
-        if (category == FileCategory.VIDEO && targetFormat !in setOf("wav", "aac", "m4a", "mp3", "ogg", "flac")) {
+        if (category == FileCategory.VIDEO && targetFormat !in setOf("wav", "aac", "m4a")) {
             val res = options.video.resolution
             if (isConstrained && (res == "1080p" || res == "original" || fileSizeBytes > 50L * 1024L * 1024L)) {
                 return "Video transcode on ~3 GB RAM may take longer & warm the device; running 1 heavy job at a time."
@@ -547,7 +362,6 @@ object CapabilityPlanner {
         "aac" -> "audio/mp4a-latm"
         "m4a" -> "audio/mp4a-latm"
         "flac" -> "audio/flac"
-        "weba" -> "audio/opus"
         "3gp" -> "audio/3gpp"
         "amr" -> "audio/amr-wb"
         else -> "audio/*"

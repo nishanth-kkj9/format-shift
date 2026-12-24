@@ -62,6 +62,14 @@ object FormatDetector {
         if (magic == "xml" || ext == "xml" || ext == "yaml" || ext == "yml") {
             throw IllegalArgumentException("XML and YAML are output-only formats; convert JSON, CSV, or TSV instead.")
         }
+        if (magic == "avif" || ext == "avif" || type == "image/avif") {
+            throw IllegalArgumentException("AVIF images are not supported. Use PNG, JPG, WEBP, GIF, BMP, ICO, or SVG.")
+        }
+        if (magic == "flv" || magic == "avi" || ext in setOf("flv", "avi", "wmv", "wma", "weba") ||
+            type in setOf("video/x-flv", "video/x-msvideo", "video/avi", "video/x-ms-wmv", "audio/x-ms-wma", "audio/webm")
+        ) {
+            throw IllegalArgumentException(".${(magic ?: ext).ifEmpty { "media" }.uppercase()} files are not supported natively on Android.")
+        }
 
         val effectiveExt = magic ?: ext
         val detectedMagic = magic != null
@@ -73,7 +81,6 @@ object FormatDetector {
                 effectiveExt.isNotEmpty() -> effectiveExt
                 type.contains("jpeg") -> "jpg"
                 type.contains("webp") -> "webp"
-                type.contains("avif") -> "avif"
                 else -> "png"
             }
             return buildResult(FileCategory.IMAGE, sourceFormat, device, detectedMagic)
@@ -82,7 +89,6 @@ object FormatDetector {
         // 2. Audio Formats
         if (effectiveExt in AUDIO_EXTS || (magic == null && type.startsWith("audio/"))) {
             val sourceFormat = when {
-                effectiveExt == "webm" || type == "audio/webm" -> "weba"
                 effectiveExt.isNotEmpty() -> effectiveExt
                 type.contains("mpeg") -> "mp3"
                 type.contains("mp4") -> "m4a"
@@ -236,9 +242,9 @@ object FormatDetector {
         ) {
             val ascii = String(bytes, Charsets.US_ASCII).lowercase()
             return when {
-                ascii.contains("webm") -> if (extHint == "weba") "weba" else "webm"
+                ascii.contains("webm") -> "webm"
                 ascii.contains("matroska") -> "mkv"
-                extHint in setOf("weba", "webm", "mkv") -> extHint
+                extHint in setOf("webm", "mkv") -> extHint
                 else -> "mkv"
             }
         }

@@ -43,8 +43,12 @@ object DataDocumentConverter {
         outputFile: File,
         onProgress: (Int) -> Unit = {},
     ): Result {
-        if (sourceText.length > MAX_TEXT_CHARS) {
+        val cleanSource = sourceText.removePrefix("\uFEFF")
+        if (cleanSource.length > MAX_TEXT_CHARS) {
             throw IllegalArgumentException("Text file exceeds the 10M character on-device safety limit.")
+        }
+        if (cleanSource.isBlank()) {
+            throw IllegalArgumentException("Source file is empty.")
         }
         onProgress(20)
         val lowerName = sourceName.lowercase()
@@ -71,10 +75,10 @@ object DataDocumentConverter {
         val isDeclaredJson = ext == "json"
         val isDeclaredTabular = ext == "csv" || ext == "tsv" || ext == "tab"
 
-        if (isDeclaredJson || (!isDeclaredTabular && !isHtmlSource(sourceName, sourceText) && ext !in setOf("txt", "md") && isValidJson(sourceText))) {
+        if (isDeclaredJson || (!isDeclaredTabular && !isHtmlSource(sourceName, cleanSource) && ext !in setOf("txt", "md") && isValidJson(cleanSource))) {
             sourceIsData = true
             val parsed = try {
-                Json.parseToJsonElement(sourceText.trim())
+                Json.parseToJsonElement(cleanSource.trim())
             } catch (e: Exception) {
                 throw IllegalArgumentException("Invalid JSON syntax: ${e.message ?: "parse error"}")
             }
@@ -96,10 +100,10 @@ object DataDocumentConverter {
                 "json" -> formatJson(parsed, options)
                 else -> throw IllegalArgumentException("JSON -> $targetFormat is not supported")
             }
-        } else if (isDeclaredTabular || (ext !in setOf("txt", "md", "html", "htm") && looksLikeStrictTabular(sourceText) != null)) {
+        } else if (isDeclaredTabular || (ext !in setOf("txt", "md", "html", "htm") && looksLikeStrictTabular(cleanSource) != null)) {
             sourceIsData = true
-            val sep = if (ext == "tsv" || ext == "tab") "\t" else (looksLikeStrictTabular(sourceText) ?: ",")
-            val parsedRows = csvToJson(sourceText, sep)
+            val sep = if (ext == "tsv" || ext == "tab") "\t" else (looksLikeStrictTabular(cleanSource) ?: ",")
+            val parsedRows = csvToJson(cleanSource, sep)
             if (parsedRows.isEmpty()) {
                 throw IllegalArgumentException("Tabular ${ext.uppercase()} input contains no data rows.")
             }
@@ -116,24 +120,24 @@ object DataDocumentConverter {
             if (tgt in setOf("csv", "tsv", "xml", "yaml")) {
                 throw IllegalArgumentException("Plain text/Markdown/HTML cannot be converted directly to $tgt; provide structured JSON/CSV/TSV.")
             }
-            val isHtml = isHtmlSource(sourceName, sourceText)
+            val isHtml = isHtmlSource(sourceName, cleanSource)
             val isMarkdown = ext == "md"
             if (tgt == "md" && isHtml) {
                 throw IllegalArgumentException("HTML -> Markdown is excluded.")
             }
             resultText = when (tgt) {
                 "txt" -> when {
-                    isHtml -> htmlToPlainText(sourceText)
-                    isMarkdown -> markdownToPlainText(sourceText)
-                    else -> sourceText
+                    isHtml -> htmlToPlainText(cleanSource)
+                    isMarkdown -> markdownToPlainText(cleanSource)
+                    else -> cleanSource
                 }
-                "html" -> if (isHtml) sourceText else markdownToHtml(sourceText)
-                "md" -> sourceText
+                "html" -> if (isHtml) ensureHtmlRoot(cleanSource) else markdownToHtml(cleanSource)
+                "md" -> cleanSource
                 "json" -> {
                     val obj = buildJsonObject {
-                        put("content", JsonPrimitive(sourceText))
+                        put("content", JsonPrimitive(cleanSource))
                         put("lines", buildJsonArray {
-                            sourceText.split("\n").forEach { add(JsonPrimitive(it)) }
+                            cleanSource.split("\n").forEach { add(JsonPrimitive(it)) }
                         })
                     }
                     formatJson(obj, options)
@@ -186,6 +190,20 @@ object DataDocumentConverter {
         }
     } catch (_: Exception) {
         false
+    }
+
+    private fun ensureHtmlRoot(html: String): String {
+        return if (html.contains("<html", ignoreCase = true)) {
+            html
+        } else {
+            """<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"/><title>Converted Document</title></head>
+<body>
+$html
+</body>
+</html>"""
+        }
     }
 
     private fun isHtmlSource(name: String, text: String): Boolean {
@@ -299,10 +317,15 @@ object DataDocumentConverter {
             is JsonArray -> json.toList()
             else -> listOf(json)
         }
-        if (arr.isEmpty()) return ""
+        if (arr.isEmpty()) {
+            throw IllegalArgumentException("Cannot export an empty JSON array to CSV/TSV.")
+        }
         val firstObj = arr.first() as? JsonObject
             ?: return arr.joinToString("\n") { csvCell(it, delimiter) }
         val headers = firstObj.keys.toList()
+        if (headers.isEmpty()) {
+            throw IllegalArgumentException("Cannot export an empty JSON object to CSV/TSV.")
+        }
         val headerLine = headers.joinToString(delimiter) { csvCell(JsonPrimitive(it), delimiter) }
         val rows = arr.map { elem ->
             val rec = elem as? JsonObject ?: JsonObject(emptyMap())
@@ -423,26 +446,46 @@ object DataDocumentConverter {
         val spaces = " ".repeat(indent)
         when (obj) {
             is JsonArray -> {
-                obj.forEach { item ->
-                    if (item is JsonObject || item is JsonArray) {
-                        sb.append(spaces).append("-\n").append(jsonToYaml(item, indent + 2))
-                    } else if (item is JsonPrimitive) {
-                        sb.append(spaces).append("- ").append(yamlScalar(item.content, item.isString)).append("\n")
-                    } else {
-                        sb.append(spaces).append("- null\n")
+                if (obj.isEmpty()) {
+                    sb.append(spaces).append("[]\n")
+                } else {
+                    obj.forEach { item ->
+                        when {
+                            item is JsonArray && item.isEmpty() -> sb.append(spaces).append("- []\n")
+                            item is JsonObject && item.isEmpty() -> sb.append(spaces).append("- {}\n")
+                            item is JsonObject || item is JsonArray -> {
+                                sb.append(spaces).append("-\n").append(jsonToYaml(item, indent + 2))
+                            }
+                            item is JsonPrimitive -> {
+                                sb.append(spaces).append("- ").append(yamlScalar(item.content, item.isString)).append("\n")
+                            }
+                            else -> {
+                                sb.append(spaces).append("- null\n")
+                            }
+                        }
                     }
                 }
             }
             is JsonObject -> {
-                obj.entries.forEach { (key, value) ->
-                    val safeKey = yamlScalar(key, true)
-                    if (value is JsonObject || value is JsonArray) {
-                        sb.append(spaces).append(safeKey).append(":\n").append(jsonToYaml(value, indent + 2))
-                    } else if (value is JsonPrimitive) {
-                        sb.append(spaces).append(safeKey).append(": ")
-                            .append(yamlScalar(value.content, value.isString)).append("\n")
-                    } else {
-                        sb.append(spaces).append(safeKey).append(": null\n")
+                if (obj.isEmpty()) {
+                    sb.append(spaces).append("{}\n")
+                } else {
+                    obj.entries.forEach { (key, value) ->
+                        val safeKey = yamlScalar(key, true)
+                        when {
+                            value is JsonArray && value.isEmpty() -> sb.append(spaces).append(safeKey).append(": []\n")
+                            value is JsonObject && value.isEmpty() -> sb.append(spaces).append(safeKey).append(": {}\n")
+                            value is JsonObject || value is JsonArray -> {
+                                sb.append(spaces).append(safeKey).append(":\n").append(jsonToYaml(value, indent + 2))
+                            }
+                            value is JsonPrimitive -> {
+                                sb.append(spaces).append(safeKey).append(": ")
+                                    .append(yamlScalar(value.content, value.isString)).append("\n")
+                            }
+                            else -> {
+                                sb.append(spaces).append(safeKey).append(": null\n")
+                            }
+                        }
                     }
                 }
             }

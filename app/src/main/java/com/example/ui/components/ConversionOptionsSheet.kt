@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,7 +13,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -20,15 +20,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Rotate90DegreesCw
@@ -36,18 +36,20 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -63,11 +65,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.AudioConversionOptions
 import com.example.core.ConversionItem
@@ -78,13 +78,8 @@ import com.example.core.FileCategory
 import com.example.core.ImageConversionOptions
 import com.example.core.SocialMediaPreset
 import com.example.core.VideoConversionOptions
-import com.example.ui.theme.Emerald400
-import com.example.ui.theme.Emerald500
-import com.example.ui.theme.Indigo400
-import com.example.ui.theme.Indigo500
-import com.example.ui.theme.Indigo600
-import com.example.ui.theme.JetBrainsMonoFontFamily
-import com.example.ui.theme.LocalFormatShiftColors
+import com.example.storage.SafStorageHelper
+import com.example.ui.theme.LocalSemanticColors
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -94,22 +89,27 @@ fun ConversionOptionsSheet(
     onDismiss: () -> Unit,
     onSave: (ConversionOptions) -> Unit,
 ) {
-    val extra = LocalFormatShiftColors.current
+    val semantic = LocalSemanticColors.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val visibility = remember(item.category, item.targetFormat) {
         ConversionRegistry.optionVisibility(item.category, item.targetFormat)
     }
 
+    var customOutputName by remember(item.id) { mutableStateOf(item.options.customOutputName.orEmpty()) }
     var imgOpts by remember(item.id) { mutableStateOf(item.options.image) }
     var audioOpts by remember(item.id) { mutableStateOf(item.options.audio) }
     var videoOpts by remember(item.id) { mutableStateOf(item.options.video) }
     var dataOpts by remember(item.id) { mutableStateOf(item.options.data) }
 
+    val defaultBaseName = remember(item.name) {
+        item.name.substringBeforeLast('.', item.name).ifBlank { "converted" } + "_converted"
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = if (extra.isDark) Color(0xFF0F172A) else Color.White,
-        contentColor = extra.textPrimary,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(
             modifier = Modifier
@@ -128,99 +128,125 @@ fun ConversionOptionsSheet(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Indigo500.copy(alpha = 0.2f))
-                            .border(1.dp, Indigo400.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
-                        contentAlignment = Alignment.Center
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(40.dp)
                     ) {
-                        Icon(Icons.Rounded.Tune, contentDescription = null, tint = extra.accentIndigo)
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Tune, contentDescription = null)
+                        }
                     }
                     Column {
-                        Text("Format Fine-Tuning", style = MaterialTheme.typography.titleMedium)
+                        Text("Conversion Options", style = MaterialTheme.typography.titleMedium)
                         Text(
                             text = item.name,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = extra.accentIndigo,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onDismiss),
-                    contentAlignment = Alignment.Center
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
                     Icon(
                         Icons.Rounded.Close,
                         contentDescription = stringResource(R.string.cd_close),
-                        tint = extra.textMuted
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
-            HorizontalDivider(color = extra.glassCardBorder)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             // Scrollable Options Body
             Column(
                 modifier = Modifier
                     .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                OptionSectionCard(title = "Output File Name") {
+                    val previewBase = if (customOutputName.isBlank()) {
+                        defaultBaseName
+                    } else {
+                        SafStorageHelper.sanitizeOutputBaseName(customOutputName)
+                    }
+                    OutlinedTextField(
+                        value = customOutputName,
+                        onValueChange = { customOutputName = it },
+                        label = { Text("Custom base name (optional)") },
+                        placeholder = { Text(defaultBaseName) },
+                        leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        trailingIcon = if (customOutputName.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { customOutputName = "" }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Clear name", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        } else null,
+                        supportingText = {
+                            Text("Output file: $previewBase.${item.targetFormat.lowercase()}")
+                        },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("custom_output_name_input")
+                    )
+                }
+
                 when (item.category) {
                     FileCategory.IMAGE -> {
-                        // Social Media Resizer Presets
                         var presetMenuOpen by remember { mutableStateOf(false) }
-                        OptionSectionCard(
-                            title = "Social Media Resizer Presets",
-                            accentBorder = Indigo400.copy(alpha = 0.35f)
-                        ) {
+                        OptionSectionCard(title = "Resize Presets") {
                             Box {
-                                Row(
+                                Surface(
+                                    shape = MaterialTheme.shapes.small,
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .minimumInteractiveComponentSize()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(extra.glassInputBg)
-                                        .border(1.dp, Indigo400.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
                                         .clickable { presetMenuOpen = true }
-                                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                                        .testTag("social_preset_dropdown"),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                        .testTag("social_preset_dropdown")
                                 ) {
                                     Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.weight(1f)
+                                        horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Share,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = imgOpts.socialPreset.label,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                         Icon(
-                                            Icons.Rounded.Share,
+                                            Icons.Rounded.ArrowDropDown,
                                             contentDescription = null,
-                                            tint = extra.accentIndigo,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Text(
-                                            text = imgOpts.socialPreset.label,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = extra.textPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = extra.textMuted)
                                 }
 
                                 DropdownMenu(
@@ -229,7 +255,7 @@ fun ConversionOptionsSheet(
                                 ) {
                                     SocialMediaPreset.entries.forEach { preset ->
                                         DropdownMenuItem(
-                                            text = { Text(preset.label, fontSize = 12.sp) },
+                                            text = { Text(preset.label) },
                                             onClick = {
                                                 presetMenuOpen = false
                                                 imgOpts = if (preset != SocialMediaPreset.CUSTOM) {
@@ -248,64 +274,113 @@ fun ConversionOptionsSheet(
                             }
                         }
 
-                        // Quality slider (only when target honors quality)
                         if (visibility.quality) {
-                            OptionSectionCard(title = "Image Quality / Compression") {
+                            OptionSectionCard(title = "Image Quality & Target Size") {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OptionChoiceChip(
+                                        label = "Small (65%)",
+                                        selected = imgOpts.quality == 65 && imgOpts.maxWidth == 1280,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            imgOpts = imgOpts.copy(
+                                                quality = 65,
+                                                maxWidth = 1280,
+                                                maxHeight = 1280,
+                                                socialPreset = SocialMediaPreset.CUSTOM,
+                                            )
+                                        }
+                                    )
+                                    OptionChoiceChip(
+                                        label = "Balanced (82%)",
+                                        selected = imgOpts.quality == 82 && imgOpts.maxWidth == 1920,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            imgOpts = imgOpts.copy(
+                                                quality = 82,
+                                                maxWidth = 1920,
+                                                maxHeight = 1920,
+                                                socialPreset = SocialMediaPreset.CUSTOM,
+                                            )
+                                        }
+                                    )
+                                    OptionChoiceChip(
+                                        label = "Best (95%)",
+                                        selected = imgOpts.quality == 95 && imgOpts.maxWidth == null,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            imgOpts = imgOpts.copy(
+                                                quality = 95,
+                                                maxWidth = null,
+                                                maxHeight = null,
+                                                maxFileSizeKb = null,
+                                                socialPreset = SocialMediaPreset.CUSTOM,
+                                            )
+                                        }
+                                    )
+                                }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text("Quality", style = MaterialTheme.typography.bodySmall, color = extra.textMuted)
+                                    Text(
+                                        "Compression quality",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                     Text(
                                         "${imgOpts.quality}%",
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        color = extra.accentIndigo
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary
                                     )
                                 }
                                 Slider(
                                     value = imgOpts.quality.toFloat(),
                                     onValueChange = { imgOpts = imgOpts.copy(quality = it.roundToInt()) },
                                     valueRange = 10f..100f,
-                                    colors = SliderDefaults.colors(thumbColor = Indigo500, activeTrackColor = Indigo500)
                                 )
+                                if (item.targetFormat.lowercase() in setOf("jpg", "jpeg", "webp")) {
+                                    OutlinedTextField(
+                                        value = imgOpts.maxFileSizeKb?.toString().orEmpty(),
+                                        onValueChange = { raw ->
+                                            val parsed = raw.filter { it.isDigit() }.toIntOrNull()?.takeIf { it > 0 }
+                                            imgOpts = imgOpts.copy(maxFileSizeKb = parsed)
+                                        },
+                                        label = { Text("Target max file size in KB (optional)") },
+                                        placeholder = { Text("e.g. 250") },
+                                        supportingText = { Text("Automatically lowers quality to try fitting under this limit") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("target_max_kb_input"),
+                                    )
+                                }
                             }
                         }
 
-                        // EXIF Stripped Notice
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Emerald500.copy(alpha = 0.12f))
-                                .border(1.dp, Emerald500.copy(alpha = 0.3f), RoundedCornerShape(16.dp))
-                                .padding(12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.Top
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = semantic.successContainer,
+                            contentColor = semantic.onSuccessContainer,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(
-                                Icons.Rounded.Shield,
-                                contentDescription = null,
-                                tint = Emerald400,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    "EXIF / location metadata removed",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Emerald400
-                                )
-                                Text(
-                                    "Camera serial numbers, GPS coordinates, and timestamps are stripped automatically during every conversion.",
-                                    fontSize = 11.sp,
-                                    color = extra.textSecondary
-                                )
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Icon(Icons.Rounded.Shield, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("Metadata stripped automatically", style = MaterialTheme.typography.labelLarge)
+                                    Text(
+                                        "Camera tags, GPS coordinates, and timestamps are omitted from the encoded output.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
                             }
                         }
 
-                        // Background Color Swatches
-                        OptionSectionCard(title = "Background Fill Color") {
+                        OptionSectionCard(title = "Background Fill") {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -316,10 +391,10 @@ fun ConversionOptionsSheet(
                                         .minimumInteractiveComponentSize()
                                         .size(36.dp)
                                         .clip(CircleShape)
-                                        .background(extra.glassInputBg)
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                                         .border(
                                             width = if (isTransparentSelected) 3.dp else 1.dp,
-                                            color = if (isTransparentSelected) Indigo400 else extra.glassCardBorder,
+                                            color = if (isTransparentSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                                             shape = CircleShape
                                         )
                                         .clickable { imgOpts = imgOpts.copy(bgColorHex = "transparent") }
@@ -329,7 +404,7 @@ fun ConversionOptionsSheet(
                                     Icon(
                                         imageVector = Icons.Rounded.Block,
                                         contentDescription = "Transparent background",
-                                        tint = if (isTransparentSelected) Indigo400 else extra.textMuted,
+                                        tint = if (isTransparentSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
@@ -337,7 +412,7 @@ fun ConversionOptionsSheet(
                                     "#0F172A" to "Slate",
                                     "#FFFFFF" to "White",
                                     "#000000" to "Black",
-                                    "#4F46E5" to "Indigo"
+                                    "#395BA9" to "Blue"
                                 ).forEach { (hex, label) ->
                                     val c = Color(android.graphics.Color.parseColor(hex))
                                     val selected = imgOpts.bgColorHex.equals(hex, ignoreCase = true)
@@ -349,7 +424,7 @@ fun ConversionOptionsSheet(
                                             .background(c)
                                             .border(
                                                 width = if (selected) 3.dp else 1.dp,
-                                                color = if (selected) Indigo400 else extra.glassCardBorder,
+                                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                                                 shape = CircleShape
                                             )
                                             .clickable { imgOpts = imgOpts.copy(bgColorHex = hex) }
@@ -358,16 +433,14 @@ fun ConversionOptionsSheet(
                                 }
                                 Spacer(Modifier.weight(1f))
                                 Text(
-                                    text = if (isTransparentSelected) "ALPHA" else imgOpts.bgColorHex.uppercase(),
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 12.sp,
-                                    color = extra.textSecondary
+                                    text = if (isTransparentSelected) "Alpha" else imgOpts.bgColorHex.uppercase(),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
 
-                        // Max Dimensions
-                        OptionSectionCard(title = "Resize Max Dimensions (Pixels)") {
+                        OptionSectionCard(title = "Max Dimensions (Pixels)") {
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 OutlinedTextField(
                                     value = imgOpts.maxWidth?.toString().orEmpty(),
@@ -400,8 +473,7 @@ fun ConversionOptionsSheet(
                             }
                         }
 
-                        // Crop (Percent)
-                        OptionSectionCard(title = "Crop (Percent of Image)") {
+                        OptionSectionCard(title = "Crop (Percent)") {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedTextField(
                                     value = imgOpts.cropX?.toString().orEmpty(),
@@ -438,8 +510,7 @@ fun ConversionOptionsSheet(
                             }
                         }
 
-                        // Color Adjustments
-                        OptionSectionCard(title = "Brightness / Contrast / Saturation") {
+                        OptionSectionCard(title = "Color Adjustments") {
                             AdjustmentSlider("Brightness", imgOpts.brightness) {
                                 imgOpts = imgOpts.copy(brightness = it)
                             }
@@ -451,29 +522,28 @@ fun ConversionOptionsSheet(
                             }
                         }
 
-                        // Transformations + Grayscale
-                        OptionSectionCard(title = "Image Transformations") {
+                        OptionSectionCard(title = "Transformations") {
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                OptionTogglePill(
-                                    label = "Rotate 90° (${imgOpts.rotation}°)",
+                                FilterChip(
                                     selected = imgOpts.rotation != 0,
-                                    icon = Icons.Rounded.Rotate90DegreesCw,
-                                    onClick = { imgOpts = imgOpts.copy(rotation = (imgOpts.rotation + 90) % 360) }
+                                    onClick = { imgOpts = imgOpts.copy(rotation = (imgOpts.rotation + 90) % 360) },
+                                    leadingIcon = { Icon(Icons.Rounded.Rotate90DegreesCw, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    label = { Text("Rotate ${imgOpts.rotation}°") },
                                 )
-                                OptionTogglePill(
-                                    label = "Flip Horizontal",
+                                FilterChip(
                                     selected = imgOpts.flipHorizontal,
-                                    icon = Icons.Rounded.Flip,
-                                    onClick = { imgOpts = imgOpts.copy(flipHorizontal = !imgOpts.flipHorizontal) }
+                                    onClick = { imgOpts = imgOpts.copy(flipHorizontal = !imgOpts.flipHorizontal) },
+                                    leadingIcon = { Icon(Icons.Rounded.Flip, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    label = { Text("Flip H") },
                                 )
-                                OptionTogglePill(
-                                    label = "Flip Vertical",
+                                FilterChip(
                                     selected = imgOpts.flipVertical,
-                                    icon = Icons.Rounded.Flip,
-                                    onClick = { imgOpts = imgOpts.copy(flipVertical = !imgOpts.flipVertical) }
+                                    onClick = { imgOpts = imgOpts.copy(flipVertical = !imgOpts.flipVertical) },
+                                    leadingIcon = { Icon(Icons.Rounded.Flip, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    label = { Text("Flip V") },
                                 )
                             }
 
@@ -481,18 +551,17 @@ fun ConversionOptionsSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(MaterialTheme.shapes.small)
                                     .clickable { imgOpts = imgOpts.copy(grayscale = !imgOpts.grayscale) }
-                                    .padding(vertical = 4.dp)
+                                    .padding(vertical = 2.dp)
                             ) {
                                 Checkbox(
                                     checked = imgOpts.grayscale,
                                     onCheckedChange = { imgOpts = imgOpts.copy(grayscale = it) }
                                 )
                                 Text(
-                                    "Convert to Grayscale (Black & White)",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Bold
+                                    "Convert to grayscale",
+                                    style = MaterialTheme.typography.bodyMedium,
                                 )
                             }
                         }
@@ -500,7 +569,7 @@ fun ConversionOptionsSheet(
 
                     FileCategory.AUDIO -> {
                         if (visibility.quality) {
-                            OptionSectionCard(title = "Target Audio Bitrate") {
+                            OptionSectionCard(title = "Audio Bitrate") {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     listOf("128k", "192k", "256k", "320k").forEach { br ->
                                         OptionChoiceChip(
@@ -546,19 +615,17 @@ fun ConversionOptionsSheet(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("Output Gain", style = MaterialTheme.typography.bodySmall, color = extra.textMuted)
+                                Text("Output gain", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(
                                     "${audioOpts.volume}%",
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    color = extra.accentIndigo
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
                             Slider(
                                 value = audioOpts.volume.toFloat(),
                                 onValueChange = { audioOpts = audioOpts.copy(volume = it.roundToInt()) },
                                 valueRange = 50f..200f,
-                                colors = SliderDefaults.colors(thumbColor = Indigo500, activeTrackColor = Indigo500)
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 OutlinedTextField(
@@ -601,16 +668,16 @@ fun ConversionOptionsSheet(
                                         "480p" to "480p SD",
                                         "360p" to "360p"
                                     ).forEach { (value, label) ->
-                                        OptionChoiceChip(
-                                            label = label,
+                                        FilterChip(
                                             selected = videoOpts.resolution == value,
-                                            onClick = { videoOpts = videoOpts.copy(resolution = value) }
+                                            onClick = { videoOpts = videoOpts.copy(resolution = value) },
+                                            label = { Text(label) }
                                         )
                                     }
                                 }
                             }
 
-                            OptionSectionCard(title = "Target Frame Rate (GIF / Video)") {
+                            OptionSectionCard(title = "Frame Rate") {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     listOf(15, 24, 30, 60).forEach { fps ->
                                         OptionChoiceChip(
@@ -627,41 +694,36 @@ fun ConversionOptionsSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(extra.glassInputBg)
-                                    .border(1.dp, extra.glassCardBorder, RoundedCornerShape(14.dp))
+                                    .clip(MaterialTheme.shapes.small)
                                     .clickable { videoOpts = videoOpts.copy(muteAudio = !videoOpts.muteAudio) }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    .padding(vertical = 4.dp)
                             ) {
                                 Checkbox(
                                     checked = videoOpts.muteAudio,
                                     onCheckedChange = { videoOpts = videoOpts.copy(muteAudio = it) }
                                 )
-                                Text(
-                                    "Mute audio track",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Text("Mute audio track", style = MaterialTheme.typography.bodyMedium)
                             }
                         } else {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(Indigo500.copy(alpha = 0.14f))
-                                    .border(1.dp, Indigo400.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
-                                    .padding(14.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.Top
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(Icons.Rounded.Audiotrack, contentDescription = null, tint = extra.accentIndigo)
-                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text("Audio-only output", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                    Text(
-                                        "This target keeps only the audio track, so resolution, FPS, and mute do not apply.",
-                                        fontSize = 11.sp,
-                                        color = extra.textSecondary
-                                    )
+                                Row(
+                                    modifier = Modifier.padding(14.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Icon(Icons.Rounded.Audiotrack, contentDescription = null)
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("Audio-only output", style = MaterialTheme.typography.labelLarge)
+                                        Text(
+                                            "This target keeps only the audio track, so resolution, FPS, and mute do not apply.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -669,7 +731,7 @@ fun ConversionOptionsSheet(
 
                     FileCategory.DATA, FileCategory.DOCUMENT -> {
                         if (visibility.dataFormatting) {
-                            OptionSectionCard(title = "CSV Delimiter Separator") {
+                            OptionSectionCard(title = "CSV Delimiter") {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     listOf("," to "Comma (,)", ";" to "Semicolon (;)", "\t" to "Tab (\\t)").forEach { (v, lbl) ->
                                         OptionChoiceChip(
@@ -682,31 +744,27 @@ fun ConversionOptionsSheet(
                                 }
                             }
 
-                            OptionSectionCard(title = "JSON / XML Formatting") {
+                            OptionSectionCard(title = "Formatting") {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(MaterialTheme.shapes.small)
                                         .clickable { dataOpts = dataOpts.copy(prettyPrint = !dataOpts.prettyPrint) }
-                                        .padding(vertical = 4.dp)
+                                        .padding(vertical = 2.dp)
                                 ) {
                                     Checkbox(
                                         checked = dataOpts.prettyPrint,
                                         onCheckedChange = { dataOpts = dataOpts.copy(prettyPrint = it) }
                                     )
-                                    Text(
-                                        "Pretty-print structured output",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                    Text("Pretty-print structured output", style = MaterialTheme.typography.bodyMedium)
                                 }
 
                                 if (dataOpts.prettyPrint) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         listOf(2, 4).forEach { sp ->
                                             OptionChoiceChip(
-                                                label = "$sp Spaces Indent",
+                                                label = "$sp Spaces",
                                                 selected = dataOpts.indentSpaces == sp,
                                                 modifier = Modifier.weight(1f),
                                                 onClick = { dataOpts = dataOpts.copy(indentSpaces = sp) }
@@ -720,7 +778,7 @@ fun ConversionOptionsSheet(
                                 Text(
                                     "Offline Markdown / HTML / Plain Text converter runs deterministically with XSS link sanitization.",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = extra.textSecondary
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -728,7 +786,7 @@ fun ConversionOptionsSheet(
                 }
             }
 
-            HorizontalDivider(color = extra.glassCardBorder)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             // Footer Buttons
             Row(
@@ -738,6 +796,7 @@ fun ConversionOptionsSheet(
             ) {
                 TextButton(
                     onClick = {
+                        customOutputName = ""
                         when (item.category) {
                             FileCategory.IMAGE -> imgOpts = ImageConversionOptions()
                             FileCategory.AUDIO -> audioOpts = AudioConversionOptions()
@@ -752,11 +811,10 @@ fun ConversionOptionsSheet(
                     Icon(
                         Icons.Rounded.RestartAlt,
                         contentDescription = stringResource(R.string.cd_reset_options),
-                        tint = extra.textMuted,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(4.dp))
-                    Text("Reset", color = extra.textMuted, fontWeight = FontWeight.Bold)
+                    Text("Reset")
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -764,13 +822,14 @@ fun ConversionOptionsSheet(
                         onClick = onDismiss,
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
-                        Text("Cancel", color = extra.textMuted, fontWeight = FontWeight.Bold)
+                        Text("Cancel")
                     }
                     Spacer(Modifier.width(6.dp))
                     Button(
                         onClick = {
                             onSave(
                                 ConversionOptions(
+                                    customOutputName = customOutputName.trim().takeIf { it.isNotEmpty() },
                                     image = imgOpts,
                                     audio = audioOpts,
                                     video = videoOpts,
@@ -779,16 +838,14 @@ fun ConversionOptionsSheet(
                             )
                             onDismiss()
                         },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Indigo600, contentColor = Color.White),
                         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("save_options_button")
                     ) {
-                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Save Settings", fontWeight = FontWeight.Bold)
+                        Text("Apply")
                     }
                 }
             }
@@ -799,21 +856,19 @@ fun ConversionOptionsSheet(
 @Composable
 private fun OptionSectionCard(
     title: String,
-    accentBorder: Color? = null,
     content: @Composable () -> Unit,
 ) {
-    val extra = LocalFormatShiftColors.current
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(extra.glassCardBg)
-            .border(1.dp, accentBorder ?: extra.glassCardBorder, RoundedCornerShape(16.dp))
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+    OutlinedCard(
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Text(title, style = MaterialTheme.typography.titleSmall, color = extra.textPrimary)
-        content()
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+            content()
+        }
     }
 }
 
@@ -823,26 +878,22 @@ private fun AdjustmentSlider(
     value: Int,
     onValueChange: (Int) -> Unit,
 ) {
-    val extra = LocalFormatShiftColors.current
     Column {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(label, fontSize = 12.sp, color = extra.textMuted, fontWeight = FontWeight.Medium)
+            Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
                 "$value%",
-                fontFamily = JetBrainsMonoFontFamily,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                color = extra.accentIndigo
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary
             )
         }
         Slider(
             value = value.toFloat(),
             onValueChange = { onValueChange(it.roundToInt()) },
             valueRange = -100f..100f,
-            colors = SliderDefaults.colors(thumbColor = Indigo500, activeTrackColor = Indigo500)
         )
     }
 }
@@ -854,56 +905,16 @@ private fun OptionChoiceChip(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    val extra = LocalFormatShiftColors.current
-    Box(
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = {
+            Text(
+                text = label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
         modifier = modifier
-            .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) Indigo600 else extra.glassInputBg)
-            .border(1.dp, if (selected) Indigo400 else extra.glassCardBorder, RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (selected) Color.White else extra.textSecondary
-        )
-    }
-}
-
-@Composable
-private fun OptionTogglePill(
-    label: String,
-    selected: Boolean,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    onClick: () -> Unit,
-) {
-    val extra = LocalFormatShiftColors.current
-    Row(
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) Indigo600 else extra.glassInputBg)
-            .border(1.dp, if (selected) Indigo400 else extra.glassCardBorder, RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            tint = if (selected) Color.White else extra.accentIndigo,
-            modifier = Modifier.size(16.dp)
-        )
-        Text(
-            text = label,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (selected) Color.White else extra.textSecondary
-        )
-    }
+    )
 }

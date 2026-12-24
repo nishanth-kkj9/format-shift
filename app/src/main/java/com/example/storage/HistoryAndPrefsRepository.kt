@@ -6,10 +6,13 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.core.ConversionHistoryItem
 import com.example.core.InterruptedJournalNotice
+import com.example.core.OutputNameTemplate
 import com.example.core.TaskState
+import com.example.core.ThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -23,26 +26,88 @@ class PreferencesRepository(context: Context) {
 
     private object Keys {
         val DARK_THEME = booleanPreferencesKey("is_dark_theme")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val DEFAULT_SAVE_TREE_URI = stringPreferencesKey("default_save_tree_uri")
         val MAX_HEAVY_CONCURRENCY = intPreferencesKey("max_heavy_concurrency")
+        val DYNAMIC_COLOR_ENABLED = booleanPreferencesKey("dynamic_color_enabled")
+        val AUTO_SAVE_TO_FOLDER = booleanPreferencesKey("auto_save_to_folder")
+        val OUTPUT_NAME_TEMPLATE = stringPreferencesKey("output_name_template")
     }
 
-    val isDarkTheme: Flow<Boolean> = appContext.formatShiftPrefs.data.map { prefs ->
-        prefs[Keys.DARK_THEME] ?: true
+    val themeMode: Flow<ThemeMode> = appContext.formatShiftPrefs.data.map { prefs ->
+        val savedMode = prefs[Keys.THEME_MODE]?.let { raw ->
+            runCatching { ThemeMode.valueOf(raw) }.getOrNull()
+        }
+        if (savedMode != null) {
+            savedMode
+        } else {
+            when (prefs[Keys.DARK_THEME]) {
+                true -> ThemeMode.DARK
+                false -> ThemeMode.LIGHT
+                null -> ThemeMode.SYSTEM
+            }
+        }
+    }
+
+    val defaultSaveTreeUri: Flow<String?> = appContext.formatShiftPrefs.data.map { prefs ->
+        prefs[Keys.DEFAULT_SAVE_TREE_URI]?.takeIf { it.isNotBlank() }
     }
 
     val maxHeavyConcurrency: Flow<Int> = appContext.formatShiftPrefs.data.map { prefs ->
         (prefs[Keys.MAX_HEAVY_CONCURRENCY] ?: 1).coerceIn(1, 2)
     }
 
-    suspend fun setDarkTheme(isDark: Boolean) {
+    val dynamicColorEnabled: Flow<Boolean> = appContext.formatShiftPrefs.data.map { prefs ->
+        prefs[Keys.DYNAMIC_COLOR_ENABLED] ?: true
+    }
+
+    val autoSaveToFolder: Flow<Boolean> = appContext.formatShiftPrefs.data.map { prefs ->
+        prefs[Keys.AUTO_SAVE_TO_FOLDER] ?: false
+    }
+
+    val outputNameTemplate: Flow<OutputNameTemplate> = appContext.formatShiftPrefs.data.map { prefs ->
+        prefs[Keys.OUTPUT_NAME_TEMPLATE]?.let { raw ->
+            runCatching { OutputNameTemplate.valueOf(raw) }.getOrNull()
+        } ?: OutputNameTemplate.SUFFIX_CONVERTED
+    }
+
+    suspend fun setThemeMode(mode: ThemeMode) {
         appContext.formatShiftPrefs.edit { prefs ->
-            prefs[Keys.DARK_THEME] = isDark
+            prefs[Keys.THEME_MODE] = mode.name
+        }
+    }
+
+    suspend fun setDefaultSaveTreeUri(uriString: String?) {
+        appContext.formatShiftPrefs.edit { prefs ->
+            if (uriString.isNullOrBlank()) {
+                prefs.remove(Keys.DEFAULT_SAVE_TREE_URI)
+            } else {
+                prefs[Keys.DEFAULT_SAVE_TREE_URI] = uriString
+            }
         }
     }
 
     suspend fun setMaxHeavyConcurrency(limit: Int) {
         appContext.formatShiftPrefs.edit { prefs ->
             prefs[Keys.MAX_HEAVY_CONCURRENCY] = limit.coerceIn(1, 2)
+        }
+    }
+
+    suspend fun setDynamicColorEnabled(enabled: Boolean) {
+        appContext.formatShiftPrefs.edit { prefs ->
+            prefs[Keys.DYNAMIC_COLOR_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setAutoSaveToFolder(enabled: Boolean) {
+        appContext.formatShiftPrefs.edit { prefs ->
+            prefs[Keys.AUTO_SAVE_TO_FOLDER] = enabled
+        }
+    }
+
+    suspend fun setOutputNameTemplate(template: OutputNameTemplate) {
+        appContext.formatShiftPrefs.edit { prefs ->
+            prefs[Keys.OUTPUT_NAME_TEMPLATE] = template.name
         }
     }
 }

@@ -4,9 +4,12 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.StatFs
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import com.caverock.androidsvg.SVG
 import com.example.core.Dimensions
@@ -24,6 +27,7 @@ data class FileMetadata(
     val dimensions: Dimensions? = null,
     val durationMs: Long? = null,
     val lineCount: Int? = null,
+    val hasAudioTrack: Boolean? = null,
 )
 
 data class ResolvedFileInfo(
@@ -35,6 +39,99 @@ data class ResolvedFileInfo(
 object SafStorageHelper {
 
     private const val STREAM_BUFFER_SIZE = 8 * 1024
+
+    fun sanitizeOutputBaseName(raw: String): String {
+        val cleaned = raw.trim()
+            .replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1F]"), "_")
+            .trim('.', ' ')
+        return cleaned.ifBlank { "converted" }
+    }
+
+    fun resolveTreeDisplayName(context: Context, treeUri: Uri): String {
+        return try {
+            val docId = DocumentsContract.getTreeDocumentId(treeUri)
+            val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+            var displayName: String? = null
+            context.contentResolver.query(
+                docUri,
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    if (idx >= 0) displayName = cursor.getString(idx)
+                }
+            }
+            displayName?.takeIf { it.isNotBlank() }
+                ?: docId.substringAfterLast(':', docId).substringAfterLast('/').ifBlank { "Selected Folder" }
+        } catch (_: Exception) {
+            treeUri.lastPathSegment?.substringAfterLast(':')?.ifBlank { "Selected Folder" } ?: "Selected Folder"
+        }
+    }
+
+    fun buildUniqueFileName(desiredName: String, existingNames: Set<String>): String {
+        val lowerExisting = existingNames.map { it.lowercase() }.toSet()
+        if (desiredName.lowercase() !in lowerExisting) return desiredName
+        val dot = desiredName.lastIndexOf('.')
+        val base = if (dot > 0) desiredName.substring(0, dot) else desiredName
+        val ext = if (dot > 0) desiredName.substring(dot) else ""
+        var index = 1
+        while (index < 10_000) {
+            val candidate = "$base ($index)$ext"
+            if (candidate.lowercase() !in lowerExisting) return candidate
+            index++
+        }
+        return "${base}_${System.currentTimeMillis()}$ext"
+    }
+
+    suspend fun saveFileToTreeUri(
+        context: Context,
+        srcFile: File,
+        treeUri: Uri,
+        desiredFileName: String,
+        mimeType: String,
+    ): Uri? = withContext(Dispatchers.IO) {
+        if (!srcFile.exists() || !srcFile.isFile) return@withContext null
+        val resolver = context.contentResolver
+        try {
+            val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
+
+            val existingNames = mutableSetOf<String>()
+            resolver.query(
+                childrenUri,
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                while (cursor.moveToNext()) {
+                    if (nameIdx >= 0) {
+                        cursor.getString(nameIdx)?.let { existingNames.add(it) }
+                    }
+                }
+            }
+
+            val uniqueName = buildUniqueFileName(desiredFileName, existingNames)
+            val targetMime = mimeType.takeIf { it.isNotBlank() && it != "*/*" } ?: "application/octet-stream"
+            val createdUri = DocumentsContract.createDocument(resolver, parentDocUri, targetMime, uniqueName)
+                ?: return@withContext null
+
+            val copied = copyFileToUri(resolver, srcFile, createdUri)
+            if (copied) {
+                createdUri
+            } else {
+                runCatching { DocumentsContract.deleteDocument(resolver, createdUri) }
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     fun freeSpaceBytes(dir: File): Long {
         return try {
@@ -237,11 +334,30 @@ object SafStorageHelper {
                 val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
                 if (w != null && h != null && w > 0 && h > 0) Dimensions(w, h) else null
             } else null
-            FileMetadata(dimensions = dims, durationMs = durMs)
+            val hasAudio = if (includeVideoDims) probeHasAudioTrack(context, uri) else true
+            FileMetadata(dimensions = dims, durationMs = durMs, hasAudioTrack = hasAudio)
         } catch (_: Exception) {
-            FileMetadata()
+            FileMetadata(hasAudioTrack = if (includeVideoDims) probeHasAudioTrack(context, uri) else null)
         } finally {
             try { retriever.release() } catch (_: Exception) {}
+        }
+    }
+
+    private fun probeHasAudioTrack(context: Context, uri: Uri): Boolean? {
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(context, uri, null)
+            val count = extractor.trackCount
+            if (count <= 0) return null
+            (0 until count).any { idx ->
+                extractor.getTrackFormat(idx).getString(MediaFormat.KEY_MIME).orEmpty().startsWith("audio/")
+            }
+        } catch (_: LinkageError) {
+            null
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { extractor.release() }
         }
     }
 

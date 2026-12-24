@@ -19,7 +19,6 @@ enum class EngineType(val label: String) {
     ANDROID_IMAGE("Android Image Engine"),
     SVG_RENDERER("AndroidSVG Offline Renderer"),
     MEDIA3_MEDIACODEC("Android Media3 / MediaCodec"),
-    LOCAL_FFMPEG("Local FFmpegKitNext"),
     PURE_KOTLIN("Pure Kotlin Engine"),
     UNSUPPORTED("Unsupported")
 }
@@ -60,9 +59,6 @@ data class DeviceCapabilities(
     val freeCacheBytes: Long,
     val decoderMimes: Set<String>,
     val encoderMimes: Set<String>,
-    val ffmpegAvailable: Boolean,
-    val ffmpegDecoders: Set<String> = emptySet(),
-    val ffmpegEncoders: Set<String> = emptySet(),
     val supportedAbis: List<String> = emptyList(),
 ) {
     val isConstrainedRamDevice: Boolean
@@ -103,6 +99,7 @@ data class ImageConversionOptions(
     val brightness: Int = 0, // -100..100
     val contrast: Int = 0, // -100..100
     val saturation: Int = 0, // -100..100
+    val maxFileSizeKb: Int? = null, // Optional target budget for JPG/WEBP
 )
 
 data class AudioConversionOptions(
@@ -126,7 +123,32 @@ data class DataConversionOptions(
     val indentSpaces: Int = 2, // 2 or 4
 )
 
+enum class ThemeMode(val label: String) {
+    SYSTEM("System"),
+    LIGHT("Light"),
+    DARK("Dark"),
+}
+
+enum class OutputNameTemplate(val label: String, val exampleSuffix: String) {
+    SUFFIX_CONVERTED("Original + _converted", "photo_converted.webp"),
+    SUFFIX_FORMAT("Original + target format", "photo_to_webp.webp"),
+    WITH_DATE("Original + date stamp", "photo_20261224.webp"),
+    ORIGINAL("Keep original name", "photo.webp");
+
+    fun formatBaseName(baseName: String, targetExt: String, dateStamp: String): String {
+        val cleanBase = baseName.ifBlank { "converted" }
+        val cleanExt = targetExt.lowercase()
+        return when (this) {
+            SUFFIX_CONVERTED -> "${cleanBase}_converted"
+            SUFFIX_FORMAT -> "${cleanBase}_to_$cleanExt"
+            WITH_DATE -> "${cleanBase}_$dateStamp"
+            ORIGINAL -> cleanBase
+        }
+    }
+}
+
 data class ConversionOptions(
+    val customOutputName: String? = null,
     val image: ImageConversionOptions = ImageConversionOptions(),
     val audio: AudioConversionOptions = AudioConversionOptions(),
     val video: VideoConversionOptions = VideoConversionOptions(),
@@ -166,6 +188,7 @@ data class ConversionItem(
     val dimensions: Dimensions? = null,
     val durationMs: Long? = null,
     val lineCount: Int? = null,
+    val sourceHasAudio: Boolean? = null,
 )
 
 @Serializable
@@ -209,12 +232,3 @@ sealed class ZipExportState {
     data class Failed(val reason: String) : ZipExportState()
     data object Cancelled : ZipExportState()
 }
-
-data class CodeTemplateBundle(
-    val category: FileCategory,
-    val sourceFormat: String,
-    val targetFormat: String,
-    val python: String,
-    val node: String,
-    val html: String,
-)

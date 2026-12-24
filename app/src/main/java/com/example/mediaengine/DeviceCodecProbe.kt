@@ -9,7 +9,7 @@ import com.example.core.DeviceCapabilities
 
 object DeviceCodecProbe {
 
-    fun probe(context: Context, includeFfmpeg: Boolean = true): DeviceCapabilities {
+    fun probe(context: Context): DeviceCapabilities {
         val decoders = mutableSetOf<String>()
         val encoders = mutableSetOf<String>()
         try {
@@ -45,8 +45,6 @@ object DeviceCodecProbe {
             Long.MAX_VALUE
         }
 
-        val ffmpegCaps = if (includeFfmpeg) LocalFfmpegEngine.probeCapabilities() else LocalFfmpegEngine.FfmpegCapabilities(available = false)
-
         return DeviceCapabilities(
             apiLevel = Build.VERSION.SDK_INT,
             totalRamBytes = totalRam,
@@ -54,9 +52,6 @@ object DeviceCodecProbe {
             freeCacheBytes = freeCache,
             decoderMimes = decoders,
             encoderMimes = encoders,
-            ffmpegAvailable = ffmpegCaps.available,
-            ffmpegDecoders = ffmpegCaps.decoders,
-            ffmpegEncoders = ffmpegCaps.encoders,
             supportedAbis = Build.SUPPORTED_ABIS?.toList().orEmpty(),
         )
     }

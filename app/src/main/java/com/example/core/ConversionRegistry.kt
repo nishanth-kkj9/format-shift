@@ -1,16 +1,10 @@
 package com.example.core
 
-enum class LegacyWebEngine {
-    BROWSER,
-    SERVER
-}
-
 data class SourceContractPair(
     val category: FileCategory,
     val sourceFormat: String,
     val targetFormat: String,
     val targetMime: String,
-    val legacyWebEngine: LegacyWebEngine,
 )
 
 data class SourceExclusion(
@@ -30,7 +24,6 @@ data class TargetCapabilities(
 data class TargetSpec(
     val format: String,
     val mime: String,
-    val legacyWebEngine: LegacyWebEngine,
     val capabilities: TargetCapabilities,
 )
 
@@ -50,71 +43,56 @@ data class OptionVisibility(
 )
 
 /**
- * Exact 216-pair + 6-exclusion source contract ported from nishanth-kkj9/format-shift
- * (`src/core/conversionRegistry.ts` and `docs/format-matrix.md`).
- *
- * Notice: `legacyWebEngine` preserves the source contract classification (77 browser, 139 server).
- * Actual Android runtime routing and support status are evaluated separately by [CapabilityPlanner].
+ * Defines all conversion formats supported natively on-device without external FFmpeg binaries.
  */
 object ConversionRegistry {
 
     private val IMAGE_TARGETS: Map<String, TargetSpec> = linkedMapOf(
-        "jpg" to TargetSpec("jpg", "image/jpeg", LegacyWebEngine.BROWSER, TargetCapabilities(quality = true, resize = true)),
-        "jpeg" to TargetSpec("jpeg", "image/jpeg", LegacyWebEngine.BROWSER, TargetCapabilities(quality = true, resize = true)),
-        "png" to TargetSpec("png", "image/png", LegacyWebEngine.BROWSER, TargetCapabilities(quality = false, resize = true)),
-        "webp" to TargetSpec("webp", "image/webp", LegacyWebEngine.BROWSER, TargetCapabilities(quality = true, resize = true)),
-        "svg" to TargetSpec("svg", "image/svg+xml", LegacyWebEngine.BROWSER, TargetCapabilities(resize = true)),
-        "gif" to TargetSpec("gif", "image/gif", LegacyWebEngine.SERVER, TargetCapabilities(resize = true)),
-        "bmp" to TargetSpec("bmp", "image/bmp", LegacyWebEngine.SERVER, TargetCapabilities(resize = true)),
-        "ico" to TargetSpec("ico", "image/x-icon", LegacyWebEngine.SERVER, TargetCapabilities(resize = true)),
-        "avif" to TargetSpec("avif", "image/avif", LegacyWebEngine.SERVER, TargetCapabilities(quality = true, resize = true)),
+        "jpg" to TargetSpec("jpg", "image/jpeg", TargetCapabilities(quality = true, resize = true)),
+        "jpeg" to TargetSpec("jpeg", "image/jpeg", TargetCapabilities(quality = true, resize = true)),
+        "png" to TargetSpec("png", "image/png", TargetCapabilities(quality = false, resize = true)),
+        "webp" to TargetSpec("webp", "image/webp", TargetCapabilities(quality = true, resize = true)),
+        "bmp" to TargetSpec("bmp", "image/bmp", TargetCapabilities(resize = true)),
+        "ico" to TargetSpec("ico", "image/x-icon", TargetCapabilities(resize = true)),
+        "gif" to TargetSpec("gif", "image/gif", TargetCapabilities(resize = true)),
+        "svg" to TargetSpec("svg", "image/svg+xml", TargetCapabilities(resize = true)),
     )
 
     private val AUDIO_TARGETS: Map<String, TargetSpec> = linkedMapOf(
-        "wav" to TargetSpec("wav", "audio/wav", LegacyWebEngine.BROWSER, TargetCapabilities()),
-        "mp3" to TargetSpec("mp3", "audio/mpeg", LegacyWebEngine.SERVER, TargetCapabilities(quality = true)),
-        "ogg" to TargetSpec("ogg", "audio/ogg", LegacyWebEngine.SERVER, TargetCapabilities(quality = true)),
-        "aac" to TargetSpec("aac", "audio/aac", LegacyWebEngine.SERVER, TargetCapabilities(quality = true)),
-        "m4a" to TargetSpec("m4a", "audio/mp4", LegacyWebEngine.SERVER, TargetCapabilities(quality = true)),
-        "flac" to TargetSpec("flac", "audio/flac", LegacyWebEngine.SERVER, TargetCapabilities()),
+        "wav" to TargetSpec("wav", "audio/wav", TargetCapabilities()),
+        "m4a" to TargetSpec("m4a", "audio/mp4", TargetCapabilities(quality = true)),
+        "aac" to TargetSpec("aac", "audio/aac", TargetCapabilities(quality = true)),
     )
 
     private val VIDEO_TARGETS: Map<String, TargetSpec> = linkedMapOf(
-        "mp4" to TargetSpec("mp4", "video/mp4", LegacyWebEngine.SERVER, TargetCapabilities(resize = true)),
-        "webm" to TargetSpec("webm", "video/webm", LegacyWebEngine.SERVER, TargetCapabilities(resize = true)),
-        "mov" to TargetSpec("mov", "video/quicktime", LegacyWebEngine.SERVER, TargetCapabilities(resize = true)),
-        "mkv" to TargetSpec("mkv", "video/x-matroska", LegacyWebEngine.SERVER, TargetCapabilities(resize = true)),
-        "avi" to TargetSpec("avi", "video/x-msvideo", LegacyWebEngine.SERVER, TargetCapabilities(resize = true)),
-        "gif" to TargetSpec("gif", "image/gif", LegacyWebEngine.SERVER, TargetCapabilities(resize = true)),
-        "mp3" to TargetSpec("mp3", "audio/mpeg", LegacyWebEngine.SERVER, TargetCapabilities(audioExtract = true, quality = true)),
-        "wav" to TargetSpec("wav", "audio/wav", LegacyWebEngine.SERVER, TargetCapabilities(audioExtract = true)),
-        "ogg" to TargetSpec("ogg", "audio/ogg", LegacyWebEngine.SERVER, TargetCapabilities(audioExtract = true, quality = true)),
-        "aac" to TargetSpec("aac", "audio/aac", LegacyWebEngine.SERVER, TargetCapabilities(audioExtract = true, quality = true)),
-        "m4a" to TargetSpec("m4a", "audio/mp4", LegacyWebEngine.SERVER, TargetCapabilities(audioExtract = true, quality = true)),
-        "flac" to TargetSpec("flac", "audio/flac", LegacyWebEngine.SERVER, TargetCapabilities(audioExtract = true)),
+        "mp4" to TargetSpec("mp4", "video/mp4", TargetCapabilities(resize = true)),
+        "gif" to TargetSpec("gif", "image/gif", TargetCapabilities(resize = true)),
+        "m4a" to TargetSpec("m4a", "audio/mp4", TargetCapabilities(audioExtract = true, quality = true)),
+        "aac" to TargetSpec("aac", "audio/aac", TargetCapabilities(audioExtract = true, quality = true)),
+        "wav" to TargetSpec("wav", "audio/wav", TargetCapabilities(audioExtract = true)),
     )
 
     private val DATA_TARGETS: Map<String, TargetSpec> = linkedMapOf(
-        "json" to TargetSpec("json", "application/json", LegacyWebEngine.BROWSER, TargetCapabilities()),
-        "csv" to TargetSpec("csv", "text/csv", LegacyWebEngine.BROWSER, TargetCapabilities()),
-        "tsv" to TargetSpec("tsv", "text/tab-separated-values", LegacyWebEngine.BROWSER, TargetCapabilities()),
-        "xml" to TargetSpec("xml", "application/xml", LegacyWebEngine.BROWSER, TargetCapabilities()),
-        "yaml" to TargetSpec("yaml", "text/yaml", LegacyWebEngine.BROWSER, TargetCapabilities()),
+        "json" to TargetSpec("json", "application/json", TargetCapabilities()),
+        "csv" to TargetSpec("csv", "text/csv", TargetCapabilities()),
+        "tsv" to TargetSpec("tsv", "text/tab-separated-values", TargetCapabilities()),
+        "xml" to TargetSpec("xml", "application/xml", TargetCapabilities()),
+        "yaml" to TargetSpec("yaml", "text/yaml", TargetCapabilities()),
     )
 
     private val DOCUMENT_TARGETS: Map<String, TargetSpec> = linkedMapOf(
-        "txt" to TargetSpec("txt", "text/plain", LegacyWebEngine.BROWSER, TargetCapabilities()),
-        "md" to TargetSpec("md", "text/markdown", LegacyWebEngine.BROWSER, TargetCapabilities()),
-        "html" to TargetSpec("html", "text/html", LegacyWebEngine.BROWSER, TargetCapabilities()),
+        "txt" to TargetSpec("txt", "text/plain", TargetCapabilities()),
+        "md" to TargetSpec("md", "text/markdown", TargetCapabilities()),
+        "html" to TargetSpec("html", "text/html", TargetCapabilities()),
     )
 
     val REGISTRY: Map<FileCategory, CategoryContractSpec> = linkedMapOf(
         FileCategory.IMAGE to CategoryContractSpec(
             category = FileCategory.IMAGE,
-            sourceFormats = listOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "svg", "avif"),
+            sourceFormats = listOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "svg"),
             targets = IMAGE_TARGETS,
             excludedTargetsBySource = mapOf(
-                "svg" to listOf("gif", "bmp", "ico", "avif")
+                "svg" to listOf("svg")
             ),
             defaultTarget = { src ->
                 when (src.lowercase()) {
@@ -126,15 +104,15 @@ object ConversionRegistry {
         ),
         FileCategory.AUDIO to CategoryContractSpec(
             category = FileCategory.AUDIO,
-            sourceFormats = listOf("mp3", "wav", "ogg", "aac", "m4a", "flac", "weba"),
+            sourceFormats = listOf("mp3", "wav", "ogg", "aac", "m4a", "flac"),
             targets = AUDIO_TARGETS,
             defaultTarget = { src -> if (src.lowercase() == "wav") "m4a" else "wav" }
         ),
         FileCategory.VIDEO to CategoryContractSpec(
             category = FileCategory.VIDEO,
-            sourceFormats = listOf("mp4", "webm", "mov", "avi", "mkv", "flv"),
+            sourceFormats = listOf("mp4", "mov", "webm", "mkv"),
             targets = VIDEO_TARGETS,
-            defaultTarget = { src -> if (src.lowercase() == "mp4") "webm" else "mp4" }
+            defaultTarget = { src -> if (src.lowercase() == "mp4") "gif" else "mp4" }
         ),
         FileCategory.DATA to CategoryContractSpec(
             category = FileCategory.DATA,
@@ -179,7 +157,6 @@ object ConversionRegistry {
                                 sourceFormat = src,
                                 targetFormat = tgt.format,
                                 targetMime = tgt.mime,
-                                legacyWebEngine = tgt.legacyWebEngine,
                             )
                         )
                     }
@@ -195,7 +172,7 @@ object ConversionRegistry {
             catSpec.excludedTargetsBySource.forEach { (src, targets) ->
                 targets.forEach { tgt ->
                     val reason = if (catSpec.category == FileCategory.IMAGE && src == "svg") {
-                        "SVG sources cannot route to FFmpeg or legacy server rasterizers for $tgt in the FormatShift contract."
+                        "SVG -> SVG is omitted to avoid wrapping vector graphics inside raster SVG markup."
                     } else {
                         "HTML -> Markdown is excluded because no arbitrary HTML-to-Markdown parser is enabled."
                     }
