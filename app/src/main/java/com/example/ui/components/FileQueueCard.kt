@@ -1,7 +1,6 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.ArrowDropDown
@@ -36,11 +34,11 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -135,23 +133,19 @@ fun FileQueueCard(
 
     val metadataSummary = buildString {
         append(item.originalExtension.uppercase())
-        if (item.targetFormat.isNotBlank()) {
-            append(" → ")
-            append(item.targetFormat.uppercase())
-        }
-        append("  •  ")
+        append(" • ")
         append(FormatUtils.formatBytes(item.originalSize))
         item.dimensions?.let { dims ->
-            append("  •  ${dims.width}×${dims.height}")
+            append(" • ${dims.width}×${dims.height}")
         }
         item.durationMs?.takeIf { it > 0L }?.let { dur ->
-            append("  •  ${FormatUtils.formatDuration(dur)}")
+            append(" • ${FormatUtils.formatDuration(dur)}")
         }
         item.lineCount?.let { lines ->
-            append("  •  $lines lines")
+            append(" • $lines lines")
         }
         if (item.capabilityDecision.status != CapabilityStatus.STABLE && !isUnsupported) {
-            append("  •  ${item.capabilityDecision.status.label}")
+            append(" • ${item.capabilityDecision.status.label}")
         }
     }
 
@@ -159,9 +153,9 @@ fun FileQueueCard(
         (((item.originalSize - item.convertedSize).toDouble() / item.originalSize) * 100).toInt()
     } else 0
 
-    ElevatedCard(
+    Card(
         shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.elevatedCardColors(
+        colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ),
         modifier = Modifier
@@ -332,7 +326,7 @@ fun FileQueueCard(
             }
 
             if (!isUnsupported) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
                 // Format selection + Options + Primary action
                 Row(
@@ -548,9 +542,8 @@ fun FormatSelectorDropdown(
     Box {
         Surface(
             shape = MaterialTheme.shapes.small,
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier
                 .minimumInteractiveComponentSize()
                 .height(42.dp)
@@ -563,14 +556,9 @@ fun FormatSelectorDropdown(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
-                    text = sourceFormat.uppercase(),
+                    text = "To",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.75f),
-                )
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
                     text = if (currentTarget.isNotBlank()) currentTarget.uppercase() else "—",

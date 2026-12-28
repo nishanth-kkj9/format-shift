@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -24,7 +23,6 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Storage
@@ -32,13 +30,10 @@ import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -105,8 +100,8 @@ fun HistoryTabScreen(
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                     ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -219,155 +214,142 @@ fun HistoryTabScreen(
                     item(key = "day_header_$dayLabel") {
                         Text(
                             text = dayLabel,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(start = 4.dp, top = 4.dp),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 4.dp, top = 6.dp),
                         )
                     }
 
-                    items(entries, key = { it.id }) { entry ->
-                        val hasSessionFile = entry.sessionFilePath != null && File(entry.sessionFilePath).exists()
-                        val savedToUri = !entry.savedOutputUri.isNullOrBlank() && entry.isOutputAccessible
-                        val category = FileCategory.fromId(entry.categoryId)
-                        val catIcon = when (category) {
-                            FileCategory.IMAGE -> Icons.Rounded.Image
-                            FileCategory.AUDIO -> Icons.Rounded.Audiotrack
-                            FileCategory.VIDEO -> Icons.Rounded.Videocam
-                            FileCategory.DATA -> Icons.Rounded.Storage
-                            FileCategory.DOCUMENT, null -> Icons.Rounded.Description
-                        }
-
-                        ElevatedCard(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.elevatedCardColors(
+                    item(key = "day_group_$dayLabel") {
+                        Card(
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                             ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = hasSessionFile) { onOpenHistoryItem(entry) }
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    contentColor = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(44.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(catIcon, contentDescription = null, modifier = Modifier.size(22.dp))
-                                    }
-                                }
-
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = entry.convertedName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = "${entry.sourceFormat.uppercase()} → ${entry.targetFormat.uppercase()} • ${FormatUtils.formatBytes(entry.originalSize)} → ${FormatUtils.formatBytes(entry.convertedSize)} • ${entry.timestamp}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (entry.engineUsed.isNotBlank()) {
-                                        Text(
-                                            text = entry.engineUsed,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                entries.forEachIndexed { idx, entry ->
+                                    if (idx > 0) {
+                                        HorizontalDivider(
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                            modifier = Modifier.padding(start = 70.dp, end = 16.dp),
                                         )
                                     }
-                                }
+                                    val hasSessionFile = entry.sessionFilePath != null && File(entry.sessionFilePath).exists()
+                                    val savedToUri = !entry.savedOutputUri.isNullOrBlank() && entry.isOutputAccessible
+                                    val category = FileCategory.fromId(entry.categoryId)
+                                    val catIcon = when (category) {
+                                        FileCategory.IMAGE -> Icons.Rounded.Image
+                                        FileCategory.AUDIO -> Icons.Rounded.Audiotrack
+                                        FileCategory.VIDEO -> Icons.Rounded.Videocam
+                                        FileCategory.DATA -> Icons.Rounded.Storage
+                                        FileCategory.DOCUMENT, null -> Icons.Rounded.Description
+                                    }
 
-                                when {
-                                    hasSessionFile -> {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            FilledTonalIconButton(
-                                                onClick = { onOpenHistoryItem(entry) },
-                                                modifier = Modifier
-                                                    .minimumInteractiveComponentSize()
-                                                    .testTag("open_history_${entry.id}")
-                                            ) {
-                                                Icon(
-                                                    Icons.AutoMirrored.Rounded.OpenInNew,
-                                                    contentDescription = "Open ${entry.convertedName}",
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                            FilledTonalIconButton(
-                                                onClick = { onShareHistoryItem(entry) },
-                                                modifier = Modifier
-                                                    .minimumInteractiveComponentSize()
-                                                    .testTag("share_history_${entry.id}")
-                                            ) {
-                                                Icon(
-                                                    Icons.Rounded.Share,
-                                                    contentDescription = "Share ${entry.convertedName}",
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                            FilledIconButton(
-                                                onClick = { onSaveHistoryItem(entry) },
-                                                colors = IconButtonDefaults.filledIconButtonColors(
-                                                    containerColor = MaterialTheme.colorScheme.primary,
-                                                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                                                ),
-                                                modifier = Modifier
-                                                    .minimumInteractiveComponentSize()
-                                                    .testTag("save_history_${entry.id}")
-                                            ) {
-                                                Icon(
-                                                    Icons.Rounded.Download,
-                                                    contentDescription = "Save ${entry.convertedName}",
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                    savedToUri -> {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(enabled = hasSessionFile) { onOpenHistoryItem(entry) }
+                                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                                            .testTag("open_history_${entry.id}"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
                                         Surface(
-                                            shape = MaterialTheme.shapes.extraSmall,
-                                            color = semantic.successContainer,
-                                            contentColor = semantic.onSuccessContainer,
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(14.dp))
-                                                Text(
-                                                    text = "Saved",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                )
-                                            }
-                                        }
-                                    }
-                                    else -> {
-                                        Surface(
-                                            shape = MaterialTheme.shapes.extraSmall,
+                                            shape = RoundedCornerShape(12.dp),
                                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            contentColor = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(42.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(catIcon, contentDescription = null, modifier = Modifier.size(20.dp))
+                                            }
+                                        }
+
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
                                             Text(
-                                                text = "Expired",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                                text = entry.convertedName,
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                             )
+                                            Text(
+                                                text = "${entry.targetFormat.uppercase()} • ${FormatUtils.formatBytes(entry.convertedSize)} • ${entry.timestamp}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+
+                                        when {
+                                            hasSessionFile -> {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    IconButton(
+                                                        onClick = { onShareHistoryItem(entry) },
+                                                        modifier = Modifier
+                                                            .minimumInteractiveComponentSize()
+                                                            .testTag("share_history_${entry.id}")
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Rounded.Share,
+                                                            contentDescription = "Share ${entry.convertedName}",
+                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                    }
+                                                    IconButton(
+                                                        onClick = { onSaveHistoryItem(entry) },
+                                                        modifier = Modifier
+                                                            .minimumInteractiveComponentSize()
+                                                            .testTag("save_history_${entry.id}")
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Rounded.Download,
+                                                            contentDescription = "Save ${entry.convertedName}",
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            savedToUri -> {
+                                                Surface(
+                                                    shape = MaterialTheme.shapes.extraSmall,
+                                                    color = semantic.successContainer,
+                                                    contentColor = semantic.onSuccessContainer,
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                        Text(
+                                                            text = "Saved",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            else -> {
+                                                Surface(
+                                                    shape = MaterialTheme.shapes.extraSmall,
+                                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                ) {
+                                                    Text(
+                                                        text = "Expired",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }

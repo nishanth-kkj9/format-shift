@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AudioFile
@@ -20,7 +21,6 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DataObject
-import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.GifBox
@@ -30,7 +30,6 @@ import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Audiotrack
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Image
@@ -38,6 +37,7 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -84,13 +84,109 @@ fun WorkflowHomeSection(
     onShareHistoryItem: (ConversionHistoryItem) -> Unit,
     onSaveHistoryItem: (ConversionHistoryItem) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        // Section 1: Task-oriented Quick Workflows (auto-sets target format & preset)
+    Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        // Primary action surface: one calm, unmistakable way to start
+        Card(
+            shape = RoundedCornerShape(28.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 22.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.FolderOpen,
+                                contentDescription = null,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Convert files locally",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Photos, video, audio, docs & data",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = onPickDocuments,
+                    shape = RoundedCornerShape(16.dp),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("pick_documents_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Choose files",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+
+                // Quiet quick-filter pickers tucked neatly under the primary action
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    QuickTypeChip(
+                        label = "Photos & Video",
+                        icon = Icons.Outlined.PhotoLibrary,
+                        testTag = "pick_media_button",
+                        onClick = onPickMedia,
+                    )
+                    QuickTypeChip(
+                        label = "Audio",
+                        icon = Icons.Outlined.AudioFile,
+                        testTag = "pick_audio_button",
+                        onClick = onPickAudio,
+                    )
+                    QuickTypeChip(
+                        label = "Docs & Data",
+                        icon = Icons.Outlined.DataObject,
+                        testTag = "pick_docs_button",
+                        onClick = onPickDocsAndData,
+                    )
+                }
+            }
+        }
+
+        // Quick actions: calm tonal cards with consistent icon badges
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
-                text = "Quick workflows",
+                text = "Quick actions",
                 style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 4.dp),
             )
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -98,22 +194,18 @@ fun WorkflowHomeSection(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    WorkflowCard(
-                        title = "Compress WebP",
-                        subtitle = "Shrink photos • 78%",
+                    QuickActionTile(
+                        title = "Compress image",
+                        subtitle = "To WEBP",
                         icon = Icons.Outlined.Compress,
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         testTag = "workflow_compress_webp",
                         onClick = onCompressToWebp,
                         modifier = Modifier.weight(1f),
                     )
-                    WorkflowCard(
+                    QuickActionTile(
                         title = "Photos to JPG",
-                        subtitle = "Universal format",
+                        subtitle = "Smaller & universal",
                         icon = Icons.Outlined.Photo,
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                         testTag = "workflow_photos_jpg",
                         onClick = onPhotosToJpg,
                         modifier = Modifier.weight(1f),
@@ -123,22 +215,18 @@ fun WorkflowHomeSection(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    WorkflowCard(
+                    QuickActionTile(
                         title = "Video to GIF",
                         subtitle = "Clip animation",
                         icon = Icons.Outlined.GifBox,
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                         testTag = "workflow_video_gif",
                         onClick = onVideoToGif,
                         modifier = Modifier.weight(1f),
                     )
-                    WorkflowCard(
-                        title = "Extract Audio",
-                        subtitle = "Video → M4A track",
+                    QuickActionTile(
+                        title = "Extract audio",
+                        subtitle = "Video to M4A",
                         icon = Icons.Outlined.GraphicEq,
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
                         testTag = "workflow_extract_audio",
                         onClick = onExtractAudio,
                         modifier = Modifier.weight(1f),
@@ -147,67 +235,16 @@ fun WorkflowHomeSection(
             }
         }
 
-        // Section 2: Browse by File Type (native Android grouped list card)
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = "Choose files",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 4.dp),
-            )
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                ),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    BrowseTypeRow(
-                        title = "Photos & Videos",
-                        subtitle = "JPG, PNG, WEBP, GIF, BMP, MP4, MKV",
-                        icon = Icons.Outlined.PhotoLibrary,
-                        testTag = "pick_media_button",
-                        onClick = onPickMedia,
-                    )
-                    ListGroupDivider()
-                    BrowseTypeRow(
-                        title = "Audio Tracks",
-                        subtitle = "MP3, WAV, M4A, AAC, FLAC, OGG",
-                        icon = Icons.Outlined.AudioFile,
-                        testTag = "pick_audio_button",
-                        onClick = onPickAudio,
-                    )
-                    ListGroupDivider()
-                    BrowseTypeRow(
-                        title = "Docs & Structured Data",
-                        subtitle = "JSON, CSV, TSV, XML, YAML, MD, HTML",
-                        icon = Icons.Outlined.DataObject,
-                        testTag = "pick_docs_button",
-                        onClick = onPickDocsAndData,
-                    )
-                    ListGroupDivider()
-                    BrowseTypeRow(
-                        title = "Browse Storage",
-                        subtitle = "Pick any supported file on your device",
-                        icon = Icons.Outlined.FolderOpen,
-                        testTag = "pick_documents_button",
-                        onClick = onPickDocuments,
-                    )
-                }
-            }
-        }
-
-        // Section 3: Compact Output Destination Row
+        // Compact output destination row
         SaveDestinationRow(
             saveFolderName = saveFolderName,
             onPickSaveFolder = onPickSaveFolder,
             onClearSaveFolder = onClearSaveFolder,
         )
 
-        // Section 4: Recent Conversions preview (like Files by Google Recents)
+        // Recent conversions (clean grouped list, up to 3 items)
         if (recentHistory.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -218,7 +255,7 @@ fun WorkflowHomeSection(
                     Text(
                         text = "Recent",
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     TextButton(
                         onClick = onOpenHistoryTab,
@@ -249,20 +286,23 @@ fun WorkflowHomeSection(
                                 headlineContent = {
                                     Text(
                                         text = entry.convertedName,
+                                        style = MaterialTheme.typography.bodyLarge,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 },
                                 supportingContent = {
                                     Text(
-                                        text = "${FormatUtils.formatBytes(entry.convertedSize)} • ${entry.targetFormat.uppercase()} • ${entry.timestamp}",
+                                        text = "${entry.targetFormat.uppercase()} • ${FormatUtils.formatBytes(entry.convertedSize)} • ${entry.timestamp}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 },
                                 leadingContent = {
                                     Surface(
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = RoundedCornerShape(12.dp),
                                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                         contentColor = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(40.dp),
@@ -282,6 +322,7 @@ fun WorkflowHomeSection(
                                                 Icon(
                                                     Icons.Rounded.Share,
                                                     contentDescription = "Share ${entry.convertedName}",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     modifier = Modifier.size(20.dp),
                                                 )
                                             }
@@ -292,6 +333,7 @@ fun WorkflowHomeSection(
                                                 Icon(
                                                     Icons.Rounded.Download,
                                                     contentDescription = "Save ${entry.convertedName}",
+                                                    tint = MaterialTheme.colorScheme.primary,
                                                     modifier = Modifier.size(20.dp),
                                                 )
                                             }
@@ -312,6 +354,98 @@ fun WorkflowHomeSection(
 }
 
 @Composable
+private fun QuickTypeChip(
+    label: String,
+    icon: ImageVector,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickActionTile(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun CompactQueueAddBar(
     saveFolderName: String?,
     onPickMedia: () -> Unit,
@@ -321,7 +455,7 @@ fun CompactQueueAddBar(
     onPickSaveFolder: () -> Unit,
     onClearSaveFolder: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -331,6 +465,7 @@ fun CompactQueueAddBar(
         ) {
             FilledTonalButton(
                 onClick = onPickMedia,
+                shape = RoundedCornerShape(14.dp),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
@@ -342,6 +477,7 @@ fun CompactQueueAddBar(
             }
             FilledTonalButton(
                 onClick = onPickAudio,
+                shape = RoundedCornerShape(14.dp),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
@@ -353,6 +489,7 @@ fun CompactQueueAddBar(
             }
             FilledTonalButton(
                 onClick = onPickDocsAndData,
+                shape = RoundedCornerShape(14.dp),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
@@ -364,6 +501,7 @@ fun CompactQueueAddBar(
             }
             FilledTonalButton(
                 onClick = onPickDocuments,
+                shape = RoundedCornerShape(14.dp),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
@@ -383,115 +521,13 @@ fun CompactQueueAddBar(
 }
 
 @Composable
-private fun WorkflowCard(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    containerColor: Color,
-    contentColor: Color,
-    testTag: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = containerColor,
-        contentColor = contentColor,
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .clickable(onClick = onClick)
-            .testTag(testTag),
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(24.dp),
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = contentColor.copy(alpha = 0.8f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun BrowseTypeRow(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    testTag: String,
-    onClick: () -> Unit,
-) {
-    ListItem(
-        headlineContent = {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-        supportingContent = {
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-        leadingContent = {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(40.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
-                }
-            }
-        },
-        trailingContent = {
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .testTag(testTag),
-    )
-}
-
-@Composable
 private fun SaveDestinationRow(
     saveFolderName: String?,
     onPickSaveFolder: () -> Unit,
     onClearSaveFolder: () -> Unit,
 ) {
     Card(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ),
@@ -503,7 +539,7 @@ private fun SaveDestinationRow(
         ListItem(
             headlineContent = {
                 Text(
-                    text = if (saveFolderName != null) "Save to: $saveFolderName" else "Output folder",
+                    text = saveFolderName ?: "Output folder",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -513,9 +549,9 @@ private fun SaveDestinationRow(
             supportingContent = {
                 Text(
                     text = if (saveFolderName != null) {
-                        "One-tap saves go directly to this folder"
+                        "Default save destination"
                     } else {
-                        "Ask location every time • Tap to set default"
+                        "Ask location every time"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -546,7 +582,7 @@ private fun SaveDestinationRow(
                     }
                 } else {
                     Text(
-                        text = "Set",
+                        text = "Choose",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(end = 4.dp),
@@ -561,7 +597,7 @@ private fun SaveDestinationRow(
 @Composable
 private fun ListGroupDivider() {
     HorizontalDivider(
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
         modifier = Modifier.padding(start = 68.dp, end = 16.dp),
     )
 }

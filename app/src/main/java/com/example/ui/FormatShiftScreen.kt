@@ -32,7 +32,6 @@ import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Transform
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.History
@@ -41,7 +40,6 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -334,24 +332,9 @@ fun FormatShiftScreen(
                 topBar = {
                     HeaderBar(
                         title = activeDestination.title,
-                        hasSaveFolder = defaultSaveFolderUri != null,
                         scrollBehavior = scrollBehavior,
-                        onPickSaveFolder = { pickSaveFolderLauncher.launch(defaultSaveFolderUri) },
                         onOpenSettings = { showSettings = true },
                     )
-                },
-                floatingActionButton = {
-                    if (activeDestination == AppDestination.CONVERT && queue.isEmpty()) {
-                        ExtendedFloatingActionButton(
-                            onClick = {
-                                pendingPreset = null
-                                pickDocumentsLauncher.launch(arrayOf("*/*"))
-                            },
-                            icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                            text = { Text("Add files") },
-                            modifier = Modifier.testTag("fab_add_files"),
-                        )
-                    }
                 },
                 bottomBar = {
                     Column(
@@ -427,8 +410,8 @@ fun FormatShiftScreen(
                                     contentPadding = PaddingValues(
                                         start = 16.dp,
                                         end = 16.dp,
-                                        top = 12.dp,
-                                        bottom = if (queue.isEmpty()) 88.dp else 16.dp,
+                                        top = 8.dp,
+                                        bottom = 24.dp,
                                     ),
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {

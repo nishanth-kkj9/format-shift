@@ -81,8 +81,8 @@ fun ToolsTabScreen(
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             ToolsSubTab.entries.forEachIndexed { index, tab ->
                 val tabLabel = when (tab) {
-                    ToolsSubTab.GUIDE -> "Format Guide"
-                    ToolsSubTab.MATRIX -> "Matrix (${auditMatrix.size})"
+                    ToolsSubTab.GUIDE -> "Supported"
+                    ToolsSubTab.MATRIX -> "Compatibility (${auditMatrix.size})"
                 }
                 SegmentedButton(
                     selected = activeSubTab == tab,
@@ -110,41 +110,41 @@ fun ToolsTabScreen(
                     item {
                         GuideCategorySection(
                             icon = Icons.Rounded.Image,
-                            title = "Image Formats",
+                            title = "Images",
                             entries = listOf(
-                                ".PNG / .JPG / .WEBP" to "Bounds-first Android Bitmap conversion with EXIF orientation normalization and metadata stripping (HEIC/HEIF input on Android 9+).",
-                                ".GIF / .BMP / .ICO" to "Single-frame GIF89a, 24-bit raw BMP, and PNG-payload ICO (input & output).",
-                                ".SVG" to "AndroidSVG offline static renderer (remote URLs and scripts blocked). Raster → SVG wraps PNG."
+                                "JPG, PNG & WEBP" to "Resize, crop, rotate, adjust quality, or target a specific file size. HEIC/HEIF photos supported on Android 9+.",
+                                "GIF, BMP & ICO" to "Create single-frame GIF images, uncompressed BMPs, and app/favicon ICO files.",
+                                "SVG" to "Convert vector SVG graphics into PNG, BMP, ICO, or GIF offline without loading external links."
                             )
                         )
                     }
                     item {
                         GuideCategorySection(
                             icon = Icons.Rounded.Audiotrack,
-                            title = "Audio Formats",
+                            title = "Audio",
                             entries = listOf(
-                                "Input: .MP3 / .WAV / .OGG / .AAC / .M4A / .FLAC" to "Decoded on-device using your phone's native MediaCodec audio decoders.",
-                                "Output: .WAV / .M4A / .AAC" to "PCM WAV and hardware/native AAC-LC encoding with sample rate, channel, volume gain, and trim controls."
+                                "Inputs: MP3, WAV, OGG, AAC, M4A, FLAC" to "Reads audio directly using your device's built-in decoders.",
+                                "Outputs: WAV, M4A & AAC" to "Adjust trim range, volume, mono/stereo channels, and sample rate."
                             )
                         )
                     }
                     item {
                         GuideCategorySection(
                             icon = Icons.Rounded.Videocam,
-                            title = "Video Formats",
+                            title = "Video",
                             entries = listOf(
-                                "Input: .MP4 / .MOV / .WEBM / .MKV" to "Demuxed and transcoded locally via AndroidX Media3 Transformer and MediaMetadataRetriever.",
-                                "Output: .MP4 / .GIF & Audio Extract (.M4A / .AAC / .WAV)" to "H.264/AAC MP4 transcoding, bounded animated GIF clips, and audio track extraction."
+                                "Inputs: MP4, MOV, WEBM, MKV" to "Converts video locally on your phone.",
+                                "Outputs: MP4, GIF & Audio" to "Export H.264 MP4 clips, animated GIFs, or extract audio to M4A, AAC, or WAV."
                             )
                         )
                     }
                     item {
                         GuideCategorySection(
                             icon = Icons.Rounded.Description,
-                            title = "Document & Data Formats",
+                            title = "Documents & Data",
                             entries = listOf(
-                                ".JSON / .CSV / .TSV → .XML / .YAML" to "Pure Kotlin RFC-4180 parser & serializer with strict size and depth bounds.",
-                                ".MD / .TXT / .HTML" to "Pure Kotlin Markdown converter with XSS link sanitization; HTML → MD and PDF excluded."
+                                "JSON, CSV, TSV, XML & YAML" to "Convert structured data cleanly with pretty formatting and spreadsheet safety.",
+                                "TXT, Markdown & HTML" to "Turn plain text and Markdown into clean HTML documents. HTML to Markdown and PDF are not supported."
                             )
                         )
                     }
