@@ -52,8 +52,9 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.BatchTargetPlan
+import com.example.core.BatchTargetPlanner
 import com.example.core.ConversionItem
-import com.example.core.ConversionRegistry
 import com.example.core.FileCategory
 import com.example.core.FormatUtils
 import com.example.core.TaskState
@@ -71,7 +72,7 @@ fun BatchBar(
     onDownloadZip: () -> Unit,
     onCancelZip: () -> Unit,
     onClearAll: () -> Unit,
-    onApplyGlobalFormat: (String) -> Unit,
+    onApplyGlobalFormat: (FileCategory, String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     AnimatedVisibility(
@@ -89,6 +90,13 @@ fun BatchBar(
         val isAllCompleted = completedCount == totalCount && totalCount > 0
         val isConvertingAny = items.any { it.state.isActive }
         val isExportingZip = zipExportState is ZipExportState.Exporting
+        val batchPlan = remember(items) { BatchTargetPlanner.plan(items) }
+        val isProbingAny = batchPlan is BatchTargetPlan.Probing
+        val hasSetAllChoices = when (batchPlan) {
+            is BatchTargetPlan.Homogeneous -> batchPlan.commonTargets.isNotEmpty()
+            is BatchTargetPlan.MixedCategories -> batchPlan.categoryIntersections.values.any { it.isNotEmpty() }
+            else -> false
+        }
 
         val totalOriginal = items.sumOf { it.originalSize }
         val totalConverted = items.sumOf { it.convertedSize ?: 0L }
@@ -186,6 +194,7 @@ fun BatchBar(
                         Box {
                             OutlinedButton(
                                 onClick = { globalMenuExpanded = true },
+                                enabled = !isConvertingAny && !isProbingAny && hasSetAllChoices,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
@@ -200,28 +209,104 @@ fun BatchBar(
                                 expanded = globalMenuExpanded,
                                 onDismissRequest = { globalMenuExpanded = false }
                             ) {
-                                val availableInQueue = items.flatMap { it.availableTargets }.toSet()
-                                val seen = mutableSetOf<String>()
-                                FileCategory.entries.forEach { cat ->
-                                    val targets = ConversionRegistry.getAvailableTargets(cat)
-                                        .filter { it in availableInQueue && seen.add(it) }
-                                    targets.forEach { fmt ->
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    text = "${cat.displayLabel}: All to .${fmt.uppercase()}",
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                )
-                                            },
-                                            onClick = {
-                                                globalMenuExpanded = false
-                                                onApplyGlobalFormat(fmt)
-                                            }
-                                        )
+                                when (batchPlan) {
+                                    is BatchTargetPlan.Homogeneous -> {
+                                        batchPlan.commonTargets.forEach { fmt ->
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = "${batchPlan.category.displayLabel}: All to .${fmt.uppercase()}",
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                    )
+                                                },
+                                                onClick = {
+                                                    globalMenuExpanded = false
+                                                    onApplyGlobalFormat(batchPlan.category, fmt)
+                                                }
+                                            )
+                                        }
                                     }
+                                    is BatchTargetPlan.MixedCategories -> {
+                                        batchPlan.categoryIntersections.forEach { (cat, targets) ->
+                                            if (targets.isEmpty()) {
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            text = "${cat.displayLabel}: No common target",
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        )
+                                                    },
+                                                    enabled = false,
+                                                    onClick = {},
+                                                )
+                                            } else {
+                                                targets.forEach { fmt ->
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Text(
+                                                                text = "${cat.displayLabel}: All to .${fmt.uppercase()}",
+                                                                style = MaterialTheme.typography.bodyMedium,
+                                                            )
+                                                        },
+                                                        onClick = {
+                                                            globalMenuExpanded = false
+                                                            onApplyGlobalFormat(cat, fmt)
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    else -> Unit
                                 }
                             }
                         }
+                    }
+
+                    when (batchPlan) {
+                        is BatchTargetPlan.Probing -> {
+                            Text(
+                                text = "Checking ${batchPlan.probingCount} file${if (batchPlan.probingCount == 1) "" else "s"}…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("batch_probing_notice"),
+                            )
+                        }
+                        is BatchTargetPlan.Homogeneous -> {
+                            if (batchPlan.commonTargets.isEmpty()) {
+                                Text(
+                                    text = "No common target for selected files",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = semantic.warning,
+                                    modifier = Modifier.testTag("no_common_target_notice"),
+                                )
+                            } else if (batchPlan.excludedItemCount > 0) {
+                                Text(
+                                    text = "${batchPlan.excludedItemCount} file${if (batchPlan.excludedItemCount == 1) "" else "s"} excluded (unavailable)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("batch_excluded_notice"),
+                                )
+                            }
+                        }
+                        is BatchTargetPlan.MixedCategories -> {
+                            Text(
+                                text = "Mixed file types — grouped by category",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("mixed_categories_notice"),
+                            )
+                        }
+                        is BatchTargetPlan.NoEligibleItems -> {
+                            Text(
+                                text = "No common target — no compatible files in queue",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = semantic.warning,
+                                modifier = Modifier.testTag("no_common_target_notice"),
+                            )
+                        }
+                        BatchTargetPlan.Empty -> Unit
                     }
 
                     // Actions row
@@ -320,15 +405,16 @@ fun BatchBar(
                             if (!isAllCompleted) {
                                 val pendingCount = items.count {
                                     it.state != TaskState.COMPLETED &&
-                                        it.capabilityDecision.isRunnable &&
-                                        it.availableTargets.isNotEmpty()
+                                        BatchTargetPlanner.isItemReadyForSelection(it) &&
+                                        it.targetFormat in it.availableTargets &&
+                                        it.capabilityDecision.isRunnable
                                 }
                                 Button(
                                     onClick = {
                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                         onConvertAll()
                                     },
-                                    enabled = !isConvertingAny && pendingCount > 0,
+                                    enabled = !isConvertingAny && !isProbingAny && pendingCount > 0,
                                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()

@@ -73,6 +73,7 @@ import com.example.R
 import com.example.core.CapabilityStatus
 import com.example.core.ConversionItem
 import com.example.core.FileCategory
+import com.example.core.FileProbeState
 import com.example.core.FormatMeta
 import com.example.core.FormatUtils
 import com.example.core.SocialMediaPreset
@@ -98,8 +99,16 @@ fun FileQueueCard(
 
     val isDone = item.state == TaskState.COMPLETED
     val isConverting = item.state.isActive
+    val isProbing = item.state == TaskState.PROBING ||
+        item.probeState == FileProbeState.PENDING ||
+        item.probeState == FileProbeState.PROBING ||
+        item.probeState == FileProbeState.RECOGNIZED
     val isFailedOrCancelled = item.state == TaskState.FAILED || item.state == TaskState.CANCELLED
-    val isUnsupported = item.state == TaskState.UNSUPPORTED || item.availableTargets.isEmpty()
+    val isUnsupported = !isProbing && (
+        item.state == TaskState.UNSUPPORTED ||
+            !item.probeState.allowsTargetSelection ||
+            item.availableTargets.isEmpty()
+        )
     val isPresetLocked = item.category == FileCategory.IMAGE &&
         item.options.image.socialPreset != SocialMediaPreset.CUSTOM
 
@@ -132,20 +141,34 @@ fun FileQueueCard(
     }
 
     val metadataSummary = buildString {
-        append(item.originalExtension.uppercase())
-        append(" • ")
-        append(FormatUtils.formatBytes(item.originalSize))
-        item.dimensions?.let { dims ->
-            append(" • ${dims.width}×${dims.height}")
-        }
-        item.durationMs?.takeIf { it > 0L }?.let { dur ->
-            append(" • ${FormatUtils.formatDuration(dur)}")
-        }
-        item.lineCount?.let { lines ->
-            append(" • $lines lines")
-        }
-        if (item.capabilityDecision.status != CapabilityStatus.STABLE && !isUnsupported) {
-            append(" • ${item.capabilityDecision.status.label}")
+        if (isProbing) {
+            if (item.originalExtension.isNotBlank()) {
+                append(item.originalExtension.uppercase())
+                append(" • ")
+            }
+            if (item.originalSize > 0L) {
+                append(FormatUtils.formatBytes(item.originalSize))
+                append(" • ")
+            }
+            append("Checking…")
+        } else {
+            if (item.originalExtension.isNotBlank()) {
+                append(item.originalExtension.uppercase())
+                append(" • ")
+            }
+            append(FormatUtils.formatBytes(item.originalSize))
+            item.dimensions?.let { dims ->
+                append(" • ${dims.width}×${dims.height}")
+            }
+            item.durationMs?.takeIf { it > 0L }?.let { dur ->
+                append(" • ${FormatUtils.formatDuration(dur)}")
+            }
+            item.lineCount?.let { lines ->
+                append(" • $lines lines")
+            }
+            if (item.capabilityDecision.status != CapabilityStatus.STABLE && !isUnsupported) {
+                append(" • ${item.capabilityDecision.status.label}")
+            }
         }
     }
 
@@ -255,6 +278,43 @@ fun FileQueueCard(
                         }
                     }
 
+                    item.extensionMismatchWarning?.takeIf { it.isNotBlank() }?.let { mismatch ->
+                        Surface(
+                            shape = MaterialTheme.shapes.extraSmall,
+                            color = semantic.warningContainer,
+                            contentColor = semantic.onWarningContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp)
+                                .testTag("extension_mismatch_${item.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Rounded.WarningAmber, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Text(
+                                    text = mismatch,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                    }
+
+                    if (!isDone && !isProbing && !isUnsupported && item.routeLimitations.isNotEmpty()) {
+                        Text(
+                            text = item.routeLimitations.first(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .testTag("route_limitation_${item.id}")
+                        )
+                    }
+
                     if (isDone && item.convertedSize != null) {
                         Row(
                             modifier = Modifier.padding(top = 2.dp),
@@ -287,7 +347,7 @@ fun FileQueueCard(
                         }
                     }
 
-                    if ((isFailedOrCancelled || isUnsupported) && !item.errorMessage.isNullOrBlank()) {
+                    if (isFailedOrCancelled && !item.errorMessage.isNullOrBlank()) {
                         Row(
                             modifier = Modifier.padding(top = 2.dp),
                             verticalAlignment = Alignment.Top,
@@ -308,6 +368,59 @@ fun FileQueueCard(
                             )
                         }
                     }
+
+                    if (isUnsupported) {
+                        val stateLabel = when (item.probeState) {
+                            FileProbeState.UNKNOWN_FORMAT -> "Unknown file type"
+                            FileProbeState.DAMAGED_OR_UNREADABLE -> "Damaged or unreadable"
+                            FileProbeState.PROTECTED_OR_ENCRYPTED -> "Protected file"
+                            FileProbeState.ACCESS_DENIED -> "Access denied"
+                            FileProbeState.RESOURCE_LIMITED -> "Storage or memory limit"
+                            FileProbeState.FAILED -> "Could not inspect file"
+                            else -> "No compatible output"
+                        }
+                        Column(
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .testTag("unsupported_reason_${item.id}"),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = stateLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                    val detail = item.errorMessage?.takeIf { it.isNotBlank() }
+                                        ?: "No verified conversion route is available on this device."
+                                    Text(
+                                        text = detail,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (item.rejectedRoutes.isNotEmpty()) {
+                                        Text(
+                                            text = "${item.rejectedRoutes.size} output route${if (item.rejectedRoutes.size == 1) "" else "s"} unavailable on this device",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 IconButton(
@@ -325,7 +438,27 @@ fun FileQueueCard(
                 }
             }
 
-            if (!isUnsupported) {
+            if (isProbing) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                        .testTag("probing_indicator_${item.id}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = item.statusMessage.ifBlank { "Checking file compatibility…" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else if (!isUnsupported) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
                 // Format selection + Options + Primary action

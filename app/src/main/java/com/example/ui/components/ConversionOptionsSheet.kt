@@ -94,6 +94,12 @@ fun ConversionOptionsSheet(
     val visibility = remember(item.category, item.targetFormat) {
         ConversionRegistry.optionVisibility(item.category, item.targetFormat)
     }
+    val selectedRoute = remember(item.selectedRouteId, item.eligibleRoutes, item.targetFormat) {
+        item.eligibleRoutes.firstOrNull { it.route.routeId == item.selectedRouteId }?.route
+            ?: item.eligibleRoutes.firstOrNull { it.route.targetFormat.equals(item.targetFormat, ignoreCase = true) }?.route
+    }
+    fun allowsOption(key: String, fallback: Boolean): Boolean =
+        selectedRoute?.supportedOptionKeys?.contains(key) ?: fallback
 
     var customOutputName by remember(item.id) { mutableStateOf(item.options.customOutputName.orEmpty()) }
     var imgOpts by remember(item.id) { mutableStateOf(item.options.image) }
@@ -174,6 +180,30 @@ fun ConversionOptionsSheet(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (item.routeLimitations.isNotEmpty()) {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = semantic.warningContainer,
+                        contentColor = semantic.onWarningContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("options_route_limitations")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Format Notes", style = MaterialTheme.typography.labelLarge)
+                            item.routeLimitations.forEach { note ->
+                                Text(
+                                    text = note,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                    }
+                }
+
                 OptionSectionCard(title = "Output File Name") {
                     val previewBase = if (customOutputName.isBlank()) {
                         defaultBaseName
@@ -274,7 +304,7 @@ fun ConversionOptionsSheet(
                             }
                         }
 
-                        if (visibility.quality) {
+                        if (allowsOption("quality", visibility.quality)) {
                             OptionSectionCard(title = "Image Quality & Target Size") {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OptionChoiceChip(
@@ -338,7 +368,7 @@ fun ConversionOptionsSheet(
                                     onValueChange = { imgOpts = imgOpts.copy(quality = it.roundToInt()) },
                                     valueRange = 10f..100f,
                                 )
-                                if (item.targetFormat.lowercase() in setOf("jpg", "jpeg", "webp")) {
+                                if (allowsOption("maxFileSizeKb", item.targetFormat.lowercase() in setOf("jpg", "jpeg", "webp"))) {
                                     OutlinedTextField(
                                         value = imgOpts.maxFileSizeKb?.toString().orEmpty(),
                                         onValueChange = { raw ->
@@ -568,7 +598,7 @@ fun ConversionOptionsSheet(
                     }
 
                     FileCategory.AUDIO -> {
-                        if (visibility.quality) {
+                        if (allowsOption("bitrate", visibility.quality)) {
                             OptionSectionCard(title = "Audio Bitrate") {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     listOf("128k", "192k", "256k", "320k").forEach { br ->
@@ -655,54 +685,63 @@ fun ConversionOptionsSheet(
                     }
 
                     FileCategory.VIDEO -> {
-                        if (visibility.videoShape) {
-                            OptionSectionCard(title = "Target Resolution") {
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        val showResolution = allowsOption("resolution", visibility.videoShape)
+                        val showFps = allowsOption("fps", visibility.videoShape)
+                        val showMute = allowsOption("muteAudio", visibility.videoShape)
+                        if (showResolution || showFps || showMute) {
+                            if (showResolution) {
+                                OptionSectionCard(title = "Target Resolution") {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        listOf(
+                                            "original" to "Original",
+                                            "1080p" to "1080p FHD",
+                                            "720p" to "720p HD",
+                                            "480p" to "480p SD",
+                                            "360p" to "360p"
+                                        ).forEach { (value, label) ->
+                                            FilterChip(
+                                                selected = videoOpts.resolution == value,
+                                                onClick = { videoOpts = videoOpts.copy(resolution = value) },
+                                                label = { Text(label) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (showFps) {
+                                OptionSectionCard(title = "Frame Rate") {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        listOf(15, 24, 30, 60).forEach { fps ->
+                                            OptionChoiceChip(
+                                                label = "$fps FPS",
+                                                selected = videoOpts.fps == fps,
+                                                modifier = Modifier.weight(1f),
+                                                onClick = { videoOpts = videoOpts.copy(fps = fps) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (showMute) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(MaterialTheme.shapes.small)
+                                        .clickable { videoOpts = videoOpts.copy(muteAudio = !videoOpts.muteAudio) }
+                                        .padding(vertical = 4.dp)
                                 ) {
-                                    listOf(
-                                        "original" to "Original",
-                                        "1080p" to "1080p FHD",
-                                        "720p" to "720p HD",
-                                        "480p" to "480p SD",
-                                        "360p" to "360p"
-                                    ).forEach { (value, label) ->
-                                        FilterChip(
-                                            selected = videoOpts.resolution == value,
-                                            onClick = { videoOpts = videoOpts.copy(resolution = value) },
-                                            label = { Text(label) }
-                                        )
-                                    }
+                                    Checkbox(
+                                        checked = videoOpts.muteAudio,
+                                        onCheckedChange = { videoOpts = videoOpts.copy(muteAudio = it) }
+                                    )
+                                    Text("Mute audio track", style = MaterialTheme.typography.bodyMedium)
                                 }
-                            }
-
-                            OptionSectionCard(title = "Frame Rate") {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf(15, 24, 30, 60).forEach { fps ->
-                                        OptionChoiceChip(
-                                            label = "$fps FPS",
-                                            selected = videoOpts.fps == fps,
-                                            modifier = Modifier.weight(1f),
-                                            onClick = { videoOpts = videoOpts.copy(fps = fps) }
-                                        )
-                                    }
-                                }
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(MaterialTheme.shapes.small)
-                                    .clickable { videoOpts = videoOpts.copy(muteAudio = !videoOpts.muteAudio) }
-                                    .padding(vertical = 4.dp)
-                            ) {
-                                Checkbox(
-                                    checked = videoOpts.muteAudio,
-                                    onCheckedChange = { videoOpts = videoOpts.copy(muteAudio = it) }
-                                )
-                                Text("Mute audio track", style = MaterialTheme.typography.bodyMedium)
                             }
                         } else {
                             Surface(

@@ -32,6 +32,7 @@ enum class CapabilityStatus(val label: String) {
 }
 
 enum class TaskState(val isTerminal: Boolean, val isActive: Boolean) {
+    PROBING(isTerminal = false, isActive = false),
     QUEUED(isTerminal = false, isActive = false),
     PREPARING(isTerminal = false, isActive = true),
     RUNNING(isTerminal = false, isActive = true),
@@ -161,7 +162,15 @@ data class ValidationEvidence(
     val verified: Boolean,
     val formatSignature: String,
     val detail: String,
-)
+    val level: OutputValidationLevel = if (verified) {
+        OutputValidationLevel.VERIFIED_STRUCTURE
+    } else {
+        OutputValidationLevel.CREATED_UNVERIFIED
+    },
+) {
+    val isAcceptableForCompletion: Boolean
+        get() = verified && level.isAcceptableForCompletion
+}
 
 data class ConversionItem(
     val id: String,
@@ -189,6 +198,13 @@ data class ConversionItem(
     val durationMs: Long? = null,
     val lineCount: Int? = null,
     val sourceHasAudio: Boolean? = null,
+    val probeState: FileProbeState = FileProbeState.READY,
+    val eligibleRoutes: List<EligibleConversionRoute> = emptyList(),
+    val rejectedRoutes: List<RejectedConversionRoute> = emptyList(),
+    val extensionMismatchWarning: String? = null,
+    val routeLimitations: List<String> = emptyList(),
+    val selectedRouteId: String? = null,
+    val probeDiagnostics: List<String> = emptyList(),
 )
 
 @Serializable

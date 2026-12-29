@@ -327,6 +327,70 @@ object CapabilityPlanner {
         }
     }
 
+    /**
+     * Phase 4 strict target list derived exclusively from a ready [ProbeResult]'s fully
+     * implemented [EligibleConversionRoute] entries. Returns empty list while probing or
+     * for any non-selectable state.
+     */
+    fun selectableTargetsFromProbe(probeResult: ProbeResult): List<String> {
+        if (!probeResult.state.allowsTargetSelection) return emptyList()
+        return probeResult.eligibleRoutes
+            .filter { it.route.isFullyImplemented }
+            .map { it.route.targetFormat.lowercase() }
+            .distinct()
+    }
+
+    /**
+     * Ensures a selected target never remains stale after re-probing or option changes.
+     */
+    fun recalculateTarget(
+        currentTarget: String,
+        category: FileCategory,
+        sourceFormat: String,
+        eligibleTargets: List<String>,
+    ): String? {
+        if (eligibleTargets.isEmpty()) return null
+        val normalized = currentTarget.lowercase()
+        return if (normalized.isNotBlank() && normalized in eligibleTargets) {
+            normalized
+        } else {
+            pickDefaultTarget(category, sourceFormat, eligibleTargets)
+        }
+    }
+
+    /**
+     * Produces a [CapabilityDecision] directly from a verified [EligibleConversionRoute],
+     * preserving route limitations and low-RAM warnings.
+     */
+    fun decisionForRoute(
+        eligibleRoute: EligibleConversionRoute,
+        device: DeviceCapabilities,
+        options: ConversionOptions = ConversionOptions(),
+        fileSizeBytes: Long = 0L,
+        sourceDimensions: Dimensions? = null,
+        activeHeavyJobs: Int = 0,
+    ): CapabilityDecision {
+        val route = eligibleRoute.route
+        val lowRamNote = buildLowRamWarning(
+            category = route.category,
+            targetFormat = route.targetFormat,
+            device = device,
+            options = options,
+            fileSizeBytes = fileSizeBytes,
+            sourceDimensions = sourceDimensions,
+            activeHeavyJobs = activeHeavyJobs,
+        )
+        val reason = eligibleRoute.warnings.firstOrNull()
+            ?: "${route.output.encoderEngine.label} (${route.targetFormat.uppercase()})"
+        return CapabilityDecision(
+            engine = route.output.encoderEngine,
+            status = route.stability,
+            reason = reason,
+            lowRamWarning = lowRamNote,
+            runtimeProbeDetail = "Route: ${route.routeId} • Muxer: ${route.output.requiredMuxer.name}",
+        )
+    }
+
     private fun buildLowRamWarning(
         category: FileCategory,
         targetFormat: String,

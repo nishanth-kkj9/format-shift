@@ -368,7 +368,7 @@ fun FormatShiftScreen(
                                     },
                                     onCancelZip = viewModel::cancelZipExport,
                                     onClearAll = viewModel::clearAll,
-                                    onApplyGlobalFormat = viewModel::applyGlobalFormat,
+                                    onApplyGlobalFormat = { cat, fmt -> viewModel.applyGlobalFormat(fmt, cat) },
                                     modifier = Modifier.widthIn(max = 840.dp)
                                 )
                             }

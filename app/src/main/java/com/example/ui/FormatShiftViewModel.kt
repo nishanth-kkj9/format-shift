@@ -17,19 +17,28 @@ import com.example.core.ConversionItem
 import com.example.core.ConversionOptions
 import com.example.core.ConversionRegistry
 import com.example.core.DeviceCapabilities
+import com.example.core.Dimensions
 import com.example.core.EngineType
 import com.example.core.FileCategory
+import com.example.core.FileProbeState
 import com.example.core.ImageConversionOptions
 import com.example.core.InterruptedJournalNotice
 import com.example.core.MatrixAuditRow
 import com.example.core.OutputNameTemplate
+import com.example.core.ProbeResult
 import com.example.core.SocialMediaPreset
 import com.example.core.TaskState
 import com.example.core.ThemeMode
+import com.example.core.TrackKind
 import com.example.core.ZipExportState
+import com.example.mediaengine.AndroidCodecCapabilityInspector
+import com.example.mediaengine.AndroidImagePreflightInspector
+import com.example.mediaengine.AndroidMediaTrackInspector
+import com.example.mediaengine.AndroidTextPreflightInspector
 import com.example.mediaengine.ConversionRouter
 import com.example.mediaengine.DeviceCodecProbe
 import com.example.mediaengine.FormatDetector
+import com.example.mediaengine.SourcePreflight
 import com.example.service.ConversionForegroundService
 import com.example.storage.HistoryRepository
 import com.example.storage.PreferencesRepository
@@ -38,6 +47,7 @@ import com.example.storage.ZipExporter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -131,6 +141,7 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
 
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private var zipExportJob: Job? = null
+    private val tempCacheDirs = listOf("staging", "zips", "converted", "shared", "exports")
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
@@ -174,6 +185,93 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
             withContext(Dispatchers.Main.immediate) {
                 _deviceCapabilities.value = probed
                 _auditMatrix.value = CapabilityPlanner.buildAuditMatrix(probed)
+                revalidateQueueAgainstDevice(probed)
+            }
+        }
+    }
+
+    private fun revalidateQueueAgainstDevice(device: DeviceCapabilities) {
+        _queue.update { list ->
+            list.map { item ->
+                if (item.state.isActive ||
+                    item.state == TaskState.COMPLETED ||
+                    item.state == TaskState.PROBING ||
+                    !item.probeState.allowsTargetSelection
+                ) {
+                    item
+                } else {
+                    val baseTargets = if (item.eligibleRoutes.isNotEmpty()) {
+                        item.eligibleRoutes
+                            .filter { it.route.isFullyImplemented }
+                            .map { it.route.targetFormat.lowercase() }
+                            .distinct()
+                    } else {
+                        item.availableTargets
+                    }
+                    val runnableTargets = baseTargets.filter { tgt ->
+                        CapabilityPlanner.plan(
+                            category = item.category,
+                            sourceFormat = item.originalExtension,
+                            targetFormat = tgt,
+                            device = device,
+                            options = item.options,
+                            fileSizeBytes = item.originalSize,
+                            sourceDimensions = item.dimensions,
+                            sourceHasAudio = item.sourceHasAudio,
+                        ).isRunnable
+                    }
+                    val nextTarget = CapabilityPlanner.recalculateTarget(
+                        currentTarget = item.targetFormat,
+                        category = item.category,
+                        sourceFormat = item.originalExtension,
+                        eligibleTargets = runnableTargets,
+                    ).orEmpty()
+                    val matchedRoute = item.eligibleRoutes.firstOrNull {
+                        it.route.targetFormat.equals(nextTarget, ignoreCase = true)
+                    }
+                    val nextDecision = if (nextTarget.isBlank()) {
+                        CapabilityDecision(
+                            engine = EngineType.UNSUPPORTED,
+                            status = CapabilityStatus.DEVICE_UNAVAILABLE,
+                            reason = "No supported on-device target encoders are available under current device conditions."
+                        )
+                    } else {
+                        val runtimeCheck = CapabilityPlanner.plan(
+                            category = item.category,
+                            sourceFormat = item.originalExtension,
+                            targetFormat = nextTarget,
+                            device = device,
+                            options = item.options,
+                            fileSizeBytes = item.originalSize,
+                            sourceDimensions = item.dimensions,
+                            sourceHasAudio = item.sourceHasAudio,
+                        )
+                        if (!runtimeCheck.isRunnable) {
+                            runtimeCheck
+                        } else if (matchedRoute != null) {
+                            CapabilityPlanner.decisionForRoute(
+                                eligibleRoute = matchedRoute,
+                                device = device,
+                                options = item.options,
+                                fileSizeBytes = item.originalSize,
+                                sourceDimensions = item.dimensions,
+                            )
+                        } else {
+                            runtimeCheck
+                        }
+                    }
+                    val canRun = nextTarget.isNotBlank() && nextDecision.isRunnable
+                    item.copy(
+                        availableTargets = runnableTargets,
+                        targetFormat = nextTarget,
+                        selectedRouteId = matchedRoute?.route?.routeId,
+                        routeLimitations = matchedRoute?.warnings.orEmpty(),
+                        capabilityDecision = nextDecision,
+                        state = if (canRun) TaskState.QUEUED else TaskState.UNSUPPORTED,
+                        statusMessage = if (canRun) "Ready (${nextDecision.status.label})" else nextDecision.reason,
+                        errorMessage = if (canRun) null else nextDecision.reason,
+                    )
+                }
             }
         }
     }
@@ -202,8 +300,6 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
     fun setMaxHeavyConcurrency(limit: Int) {
         viewModelScope.launch { prefsRepo.setMaxHeavyConcurrency(limit) }
     }
-
-    private val tempCacheDirs = listOf("staging", "zips", "converted", "shared", "exports")
 
     fun refreshCacheSize() {
         val app = getApplication<Application>()
@@ -351,165 +447,97 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
         val app = getApplication<Application>()
         val normalizedPreferred = preferredTarget?.lowercase()
 
+        // Immediately enqueue items in PROBING state with zero selectable targets.
+        val placeholders = uris.map { uri ->
+            val fallbackName = uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { "file" } ?: "file"
+            val extHint = fallbackName.substringAfterLast('.', "").lowercase()
+            ConversionItem(
+                id = UUID.randomUUID().toString(),
+                sourceUri = uri,
+                name = fallbackName,
+                originalSize = 0L,
+                originalExtension = extHint,
+                category = guessCategoryFromExtension(extHint),
+                targetFormat = "",
+                availableTargets = emptyList(),
+                capabilityDecision = CapabilityDecision(
+                    engine = EngineType.UNSUPPORTED,
+                    status = CapabilityStatus.UNSUPPORTED,
+                    reason = "Checking file compatibility…",
+                ),
+                state = TaskState.PROBING,
+                progress = 0,
+                statusMessage = "Checking file…",
+                probeState = FileProbeState.PROBING,
+            )
+        }
+        _queue.update { it + placeholders }
+
         viewModelScope.launch {
             val device = withContext(Dispatchers.IO) { DeviceCodecProbe.probe(app) }
             _deviceCapabilities.value = device
             _auditMatrix.value = CapabilityPlanner.buildAuditMatrix(device)
 
-            val newItems = withContext(Dispatchers.IO) {
-                uris.map { uri ->
-                    SafStorageHelper.tryTakePersistableReadPermission(app.contentResolver, uri)
-                    val info = SafStorageHelper.resolveUriInfo(app.contentResolver, uri)
-                    val ext = info.name.substringAfterLast('.', "").lowercase()
-                    var detectedCategory = FileCategory.DOCUMENT
-                    var sourceFormat = ext
-                    var targetFormat = ""
-                    var availableTargets = emptyList<String>()
-                    var detectError: String? = null
-                    var decision: CapabilityDecision
-
-                    try {
-                        val det = FormatDetector.detectFromUri(
+            placeholders.forEach { placeholder ->
+                launch(Dispatchers.IO) {
+                    val uri = placeholder.sourceUri
+                    val updated = try {
+                        SafStorageHelper.tryTakePersistableReadPermission(app.contentResolver, uri)
+                        val info = SafStorageHelper.resolveUriInfo(app.contentResolver, uri)
+                        val extHint = info.name.substringAfterLast('.', "").lowercase()
+                        val knownSize = info.sizeBytes.takeIf { it > 0L }
+                        val stage1 = FormatDetector.inspectFromUri(
                             contentResolver = app.contentResolver,
                             uri = uri,
                             fileName = info.name,
                             mimeType = info.mimeType,
+                            fileSizeBytes = knownSize,
+                        )
+                        val probe = SourcePreflight.evaluate(
+                            stage1Probe = stage1,
                             device = device,
+                            codecInspector = AndroidCodecCapabilityInspector,
+                            mediaInspector = AndroidMediaTrackInspector(app, uri),
+                            imageInspector = AndroidImagePreflightInspector(app.contentResolver, uri),
+                            textInspector = AndroidTextPreflightInspector(app.contentResolver, uri),
                         )
-                        detectedCategory = det.category
-                        sourceFormat = det.sourceFormat
-                        availableTargets = det.availableTargets
-                        targetFormat = if (normalizedPreferred != null && normalizedPreferred in availableTargets) {
-                            normalizedPreferred
-                        } else {
-                            det.defaultTargetFormat.orEmpty()
-                        }
-                        if (targetFormat.isBlank() || availableTargets.isEmpty()) {
-                            decision = CapabilityDecision(
-                                engine = EngineType.UNSUPPORTED,
-                                status = CapabilityStatus.DEVICE_UNAVAILABLE,
-                                reason = "No supported on-device target encoders are available for .${sourceFormat.uppercase()} on this device."
-                            )
-                            detectError = decision.reason
-                        } else {
-                            val opts = if (detectedCategory == FileCategory.IMAGE && preferredImageOptions != null) {
-                                ConversionOptions(image = preferredImageOptions)
-                            } else {
-                                ConversionOptions()
-                            }
-                            decision = CapabilityPlanner.plan(
-                                category = detectedCategory,
-                                sourceFormat = sourceFormat,
-                                targetFormat = targetFormat,
-                                device = device,
-                                options = opts,
-                                fileSizeBytes = info.sizeBytes,
-                            )
-                        }
+                        mapProbeToItem(
+                            placeholder = placeholder,
+                            fileName = info.name,
+                            providerSizeBytes = info.sizeBytes,
+                            extHint = extHint,
+                            probe = probe,
+                            device = device,
+                            normalizedPreferred = normalizedPreferred,
+                            preferredImageOptions = preferredImageOptions,
+                        )
+                    } catch (ce: CancellationException) {
+                        throw ce
                     } catch (e: Exception) {
-                        val msg = e.message ?: "Unsupported file type"
-                        detectError = msg
-                        decision = CapabilityDecision(
-                            engine = EngineType.UNSUPPORTED,
-                            status = CapabilityStatus.UNSUPPORTED,
-                            reason = msg,
+                        val msg = e.message ?: "Could not inspect file."
+                        placeholder.copy(
+                            state = TaskState.UNSUPPORTED,
+                            probeState = FileProbeState.FAILED,
+                            availableTargets = emptyList(),
+                            targetFormat = "",
+                            eligibleRoutes = emptyList(),
+                            rejectedRoutes = emptyList(),
+                            selectedRouteId = null,
+                            routeLimitations = emptyList(),
+                            capabilityDecision = CapabilityDecision(
+                                engine = EngineType.UNSUPPORTED,
+                                status = CapabilityStatus.UNSUPPORTED,
+                                reason = msg,
+                            ),
+                            statusMessage = msg,
+                            errorMessage = msg,
+                            probeDiagnostics = listOf("Preflight exception: $msg"),
                         )
                     }
 
-                    val initialState = if (detectError != null || !decision.isRunnable) {
-                        TaskState.UNSUPPORTED
-                    } else {
-                        TaskState.QUEUED
-                    }
-
-                    val itemOptions = if (detectedCategory == FileCategory.IMAGE && preferredImageOptions != null) {
-                        ConversionOptions(image = preferredImageOptions)
-                    } else {
-                        ConversionOptions()
-                    }
-
-                    ConversionItem(
-                        id = UUID.randomUUID().toString(),
-                        sourceUri = uri,
-                        name = info.name,
-                        originalSize = info.sizeBytes,
-                        originalExtension = sourceFormat,
-                        category = detectedCategory,
-                        targetFormat = targetFormat,
-                        availableTargets = availableTargets,
-                        capabilityDecision = decision,
-                        state = initialState,
-                        progress = 0,
-                        statusMessage = detectError ?: "Ready (${decision.status.label})",
-                        options = itemOptions,
-                        errorMessage = detectError,
-                    )
-                }
-            }
-
-            _queue.update { it + newItems }
-
-            // Extract rich metadata asynchronously per valid item and refresh low-RAM & audio-track planning
-            newItems.filter { it.errorMessage == null }.forEach { item ->
-                launch {
-                    val meta = SafStorageHelper.extractMetadata(
-                        context = app,
-                        uri = item.sourceUri,
-                        category = item.category,
-                        sourceFormat = item.originalExtension,
-                    )
                     _queue.update { list ->
-                        val currentDevice = _deviceCapabilities.value
-                        list.map { q ->
-                            if (q.id == item.id) {
-                                val updatedTargets = CapabilityPlanner.getSelectableTargets(
-                                    category = q.category,
-                                    sourceFormat = q.originalExtension,
-                                    device = currentDevice,
-                                    options = q.options,
-                                    fileSizeBytes = q.originalSize,
-                                    sourceHasAudio = meta.hasAudioTrack,
-                                )
-                                val effectiveTarget = if (q.targetFormat in updatedTargets) {
-                                    q.targetFormat
-                                } else {
-                                    CapabilityPlanner.pickDefaultTarget(q.category, q.originalExtension, updatedTargets).orEmpty()
-                                }
-                                val updatedDecision = if (effectiveTarget.isBlank() || updatedTargets.isEmpty()) {
-                                    CapabilityDecision(
-                                        engine = EngineType.UNSUPPORTED,
-                                        status = CapabilityStatus.DEVICE_UNAVAILABLE,
-                                        reason = "No supported on-device target encoders are available for this file."
-                                    )
-                                } else {
-                                    CapabilityPlanner.plan(
-                                        category = q.category,
-                                        sourceFormat = q.originalExtension,
-                                        targetFormat = effectiveTarget,
-                                        device = currentDevice,
-                                        options = q.options,
-                                        fileSizeBytes = q.originalSize,
-                                        sourceDimensions = meta.dimensions,
-                                        sourceHasAudio = meta.hasAudioTrack,
-                                    )
-                                }
-                                val canRun = !q.state.isActive && updatedDecision.isRunnable && effectiveTarget.isNotBlank()
-                                q.copy(
-                                    dimensions = meta.dimensions,
-                                    durationMs = meta.durationMs,
-                                    lineCount = meta.lineCount,
-                                    sourceHasAudio = meta.hasAudioTrack,
-                                    availableTargets = updatedTargets,
-                                    targetFormat = effectiveTarget,
-                                    capabilityDecision = updatedDecision,
-                                    state = if (q.state.isActive || q.state == TaskState.COMPLETED) q.state
-                                    else if (canRun) TaskState.QUEUED else TaskState.UNSUPPORTED,
-                                    statusMessage = if (q.state.isActive || q.state == TaskState.COMPLETED) q.statusMessage
-                                    else if (canRun) "Ready (${updatedDecision.status.label})" else updatedDecision.reason,
-                                    errorMessage = if (q.state.isActive || q.state == TaskState.COMPLETED) q.errorMessage
-                                    else if (canRun) null else updatedDecision.reason,
-                                )
-                            } else q
+                        list.map { existing ->
+                            if (existing.id == placeholder.id) updated else existing
                         }
                     }
                 }
@@ -517,23 +545,155 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    private fun mapProbeToItem(
+        placeholder: ConversionItem,
+        fileName: String,
+        providerSizeBytes: Long,
+        extHint: String,
+        probe: ProbeResult,
+        device: DeviceCapabilities,
+        normalizedPreferred: String?,
+        preferredImageOptions: ImageConversionOptions?,
+    ): ConversionItem {
+        val source = probe.source
+        val resolvedCategory = source?.category ?: guessCategoryFromExtension(extHint)
+        val resolvedFormat = source?.containerFormat?.lowercase()?.takeIf { it.isNotBlank() } ?: extHint
+        val resolvedSize = if (providerSizeBytes > 0L) providerSizeBytes else (source?.fileSizeBytes ?: 0L)
+        val selectableTargets = CapabilityPlanner.selectableTargetsFromProbe(probe)
+        val itemOptions = if (resolvedCategory == FileCategory.IMAGE && preferredImageOptions != null) {
+            ConversionOptions(image = preferredImageOptions)
+        } else {
+            ConversionOptions()
+        }
+        val effectiveTarget = if (normalizedPreferred != null && normalizedPreferred in selectableTargets) {
+            normalizedPreferred
+        } else {
+            CapabilityPlanner.pickDefaultTarget(resolvedCategory, resolvedFormat, selectableTargets).orEmpty()
+        }
+        val selectedRoute = probe.eligibleRoutes.firstOrNull {
+            it.route.targetFormat.equals(effectiveTarget, ignoreCase = true)
+        }
+        val dimensions = source?.imageInfo?.let { Dimensions(it.width, it.height) }
+            ?: source?.tracks?.firstOrNull {
+                it.kind == TrackKind.VIDEO && (it.width ?: 0) > 0 && (it.height ?: 0) > 0
+            }?.let { Dimensions(it.width!!, it.height!!) }
+        val durationMs = source?.tracks?.mapNotNull { it.durationUs }?.maxOrNull()
+            ?.takeIf { it > 0L }?.div(1000L)
+        val lineCount = source?.textInfo?.lineCount
+        val mismatchWarning = if (source?.extensionMismatch == true && !source.extensionHint.isNullOrBlank()) {
+            "File content looks like ${resolvedFormat.uppercase()}, but the name ends in .${source.extensionHint}."
+        } else {
+            null
+        }
+        val decision = if (probe.state.allowsTargetSelection && effectiveTarget.isNotBlank() && selectedRoute != null) {
+            CapabilityPlanner.decisionForRoute(
+                eligibleRoute = selectedRoute,
+                device = device,
+                options = itemOptions,
+                fileSizeBytes = resolvedSize,
+                sourceDimensions = dimensions,
+            )
+        } else {
+            CapabilityDecision(
+                engine = EngineType.UNSUPPORTED,
+                status = if (probe.state == FileProbeState.RESOURCE_LIMITED) {
+                    CapabilityStatus.DEVICE_UNAVAILABLE
+                } else {
+                    CapabilityStatus.UNSUPPORTED
+                },
+                reason = probe.userMessage,
+            )
+        }
+        val canRun = probe.state.allowsTargetSelection &&
+            effectiveTarget.isNotBlank() &&
+            selectedRoute != null &&
+            decision.isRunnable
+
+        return placeholder.copy(
+            name = fileName,
+            originalSize = resolvedSize,
+            originalExtension = resolvedFormat,
+            category = resolvedCategory,
+            targetFormat = if (canRun) effectiveTarget else "",
+            availableTargets = if (probe.state.allowsTargetSelection) selectableTargets else emptyList(),
+            capabilityDecision = decision,
+            state = if (canRun) TaskState.QUEUED else TaskState.UNSUPPORTED,
+            progress = 0,
+            statusMessage = if (canRun) "Ready (${decision.status.label})" else probe.userMessage,
+            options = itemOptions,
+            errorMessage = if (canRun) null else probe.userMessage,
+            dimensions = dimensions,
+            durationMs = durationMs,
+            lineCount = lineCount,
+            sourceHasAudio = source?.sourceHasAudio,
+            probeState = probe.state,
+            eligibleRoutes = probe.eligibleRoutes,
+            rejectedRoutes = probe.rejectedRoutes,
+            extensionMismatchWarning = mismatchWarning,
+            routeLimitations = selectedRoute?.warnings.orEmpty(),
+            selectedRouteId = if (canRun) selectedRoute.route.routeId else null,
+            probeDiagnostics = probe.diagnostics,
+        )
+    }
+
+    private fun guessCategoryFromExtension(ext: String): FileCategory = when (ext.lowercase()) {
+        "jpg", "jpeg", "png", "webp", "gif", "bmp", "ico", "heic", "heif", "svg", "avif" -> FileCategory.IMAGE
+        "mp3", "wav", "ogg", "aac", "m4a", "flac", "amr", "wma" -> FileCategory.AUDIO
+        "mp4", "mov", "webm", "mkv", "3gp", "avi", "wmv" -> FileCategory.VIDEO
+        "json", "csv", "tsv", "xml", "yaml", "yml" -> FileCategory.DATA
+        else -> FileCategory.DOCUMENT
+    }
+
     fun updateTargetFormat(itemId: String, targetFormat: String) {
         val device = _deviceCapabilities.value
+        val normalized = targetFormat.lowercase()
         _queue.update { list ->
             list.map { item ->
-                if (item.id == itemId && targetFormat in item.availableTargets && !item.state.isActive) {
-                    val newDecision = CapabilityPlanner.plan(
-                        category = item.category,
-                        sourceFormat = item.originalExtension,
-                        targetFormat = targetFormat,
-                        device = device,
-                        options = item.options,
-                        fileSizeBytes = item.originalSize,
-                        sourceDimensions = item.dimensions,
-                        sourceHasAudio = item.sourceHasAudio,
-                    )
+                if (item.id == itemId &&
+                    item.probeState.allowsTargetSelection &&
+                    item.state != TaskState.PROBING &&
+                    normalized in item.availableTargets &&
+                    !item.state.isActive
+                ) {
+                    val matchedRoute = item.eligibleRoutes.firstOrNull {
+                        it.route.targetFormat.equals(normalized, ignoreCase = true)
+                    }
+                    val newDecision = if (matchedRoute != null) {
+                        val runtimeCheck = CapabilityPlanner.plan(
+                            category = item.category,
+                            sourceFormat = item.originalExtension,
+                            targetFormat = normalized,
+                            device = device,
+                            options = item.options,
+                            fileSizeBytes = item.originalSize,
+                            sourceDimensions = item.dimensions,
+                            sourceHasAudio = item.sourceHasAudio,
+                        )
+                        if (!runtimeCheck.isRunnable) runtimeCheck else {
+                            CapabilityPlanner.decisionForRoute(
+                                eligibleRoute = matchedRoute,
+                                device = device,
+                                options = item.options,
+                                fileSizeBytes = item.originalSize,
+                                sourceDimensions = item.dimensions,
+                            )
+                        }
+                    } else {
+                        CapabilityPlanner.plan(
+                            category = item.category,
+                            sourceFormat = item.originalExtension,
+                            targetFormat = normalized,
+                            device = device,
+                            options = item.options,
+                            fileSizeBytes = item.originalSize,
+                            sourceDimensions = item.dimensions,
+                            sourceHasAudio = item.sourceHasAudio,
+                        )
+                    }
                     item.copy(
-                        targetFormat = targetFormat,
+                        targetFormat = normalized,
+                        selectedRouteId = matchedRoute?.route?.routeId,
+                        routeLimitations = matchedRoute?.warnings.orEmpty(),
                         capabilityDecision = newDecision,
                         state = if (newDecision.isRunnable) TaskState.QUEUED else TaskState.UNSUPPORTED,
                         statusMessage = if (newDecision.isRunnable) "Ready (${newDecision.status.label})" else newDecision.reason,
@@ -544,23 +704,56 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun applyGlobalFormat(targetFormat: String) {
+    fun applyGlobalFormat(targetFormat: String, category: FileCategory? = null) {
         val device = _deviceCapabilities.value
+        val normalized = targetFormat.lowercase()
         _queue.update { list ->
             list.map { item ->
-                if (targetFormat in item.availableTargets && !item.state.isActive) {
-                    val newDecision = CapabilityPlanner.plan(
-                        category = item.category,
-                        sourceFormat = item.originalExtension,
-                        targetFormat = targetFormat,
-                        device = device,
-                        options = item.options,
-                        fileSizeBytes = item.originalSize,
-                        sourceDimensions = item.dimensions,
-                        sourceHasAudio = item.sourceHasAudio,
-                    )
+                if ((category == null || item.category == category) &&
+                    item.probeState.allowsTargetSelection &&
+                    item.state != TaskState.PROBING &&
+                    normalized in item.availableTargets &&
+                    !item.state.isActive
+                ) {
+                    val matchedRoute = item.eligibleRoutes.firstOrNull {
+                        it.route.targetFormat.equals(normalized, ignoreCase = true)
+                    }
+                    val newDecision = if (matchedRoute != null) {
+                        val runtimeCheck = CapabilityPlanner.plan(
+                            category = item.category,
+                            sourceFormat = item.originalExtension,
+                            targetFormat = normalized,
+                            device = device,
+                            options = item.options,
+                            fileSizeBytes = item.originalSize,
+                            sourceDimensions = item.dimensions,
+                            sourceHasAudio = item.sourceHasAudio,
+                        )
+                        if (!runtimeCheck.isRunnable) runtimeCheck else {
+                            CapabilityPlanner.decisionForRoute(
+                                eligibleRoute = matchedRoute,
+                                device = device,
+                                options = item.options,
+                                fileSizeBytes = item.originalSize,
+                                sourceDimensions = item.dimensions,
+                            )
+                        }
+                    } else {
+                        CapabilityPlanner.plan(
+                            category = item.category,
+                            sourceFormat = item.originalExtension,
+                            targetFormat = normalized,
+                            device = device,
+                            options = item.options,
+                            fileSizeBytes = item.originalSize,
+                            sourceDimensions = item.dimensions,
+                            sourceHasAudio = item.sourceHasAudio,
+                        )
+                    }
                     item.copy(
-                        targetFormat = targetFormat,
+                        targetFormat = normalized,
+                        selectedRouteId = matchedRoute?.route?.routeId,
+                        routeLimitations = matchedRoute?.warnings.orEmpty(),
                         capabilityDecision = newDecision,
                         state = if (newDecision.isRunnable) TaskState.QUEUED else TaskState.UNSUPPORTED,
                         statusMessage = if (newDecision.isRunnable) "Ready (${newDecision.status.label})" else newDecision.reason,
@@ -576,9 +769,18 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
         _queue.update { list ->
             list.map { item ->
                 if (item.id != itemId) return@map item
+                if (item.state == TaskState.PROBING || !item.probeState.allowsTargetSelection) {
+                    return@map item
+                }
                 val isPreset = item.category == FileCategory.IMAGE &&
                     updated.image.socialPreset != SocialMediaPreset.CUSTOM
-                val targetFormat = if (isPreset && "jpg" in item.availableTargets) "jpg" else item.targetFormat
+                val candidateTarget = if (isPreset && "jpg" in item.availableTargets) "jpg" else item.targetFormat
+                val targetFormat = CapabilityPlanner.recalculateTarget(
+                    currentTarget = candidateTarget,
+                    category = item.category,
+                    sourceFormat = item.originalExtension,
+                    eligibleTargets = item.availableTargets,
+                ).orEmpty()
 
                 val onlyNameChanged = item.state == TaskState.COMPLETED &&
                     targetFormat == item.targetFormat &&
@@ -601,23 +803,50 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
                     )
                 }
 
-                val newDecision = CapabilityPlanner.plan(
-                    category = item.category,
-                    sourceFormat = item.originalExtension,
-                    targetFormat = targetFormat,
-                    device = device,
-                    options = updated,
-                    fileSizeBytes = item.originalSize,
-                    sourceDimensions = item.dimensions,
-                    sourceHasAudio = item.sourceHasAudio,
-                )
+                val matchedRoute = item.eligibleRoutes.firstOrNull {
+                    it.route.targetFormat.equals(targetFormat, ignoreCase = true)
+                }
+                val newDecision = if (targetFormat.isBlank()) {
+                    CapabilityDecision(
+                        engine = EngineType.UNSUPPORTED,
+                        status = CapabilityStatus.UNSUPPORTED,
+                        reason = "No compatible output target is available for these options.",
+                    )
+                } else {
+                    val runtimeCheck = CapabilityPlanner.plan(
+                        category = item.category,
+                        sourceFormat = item.originalExtension,
+                        targetFormat = targetFormat,
+                        device = device,
+                        options = updated,
+                        fileSizeBytes = item.originalSize,
+                        sourceDimensions = item.dimensions,
+                        sourceHasAudio = item.sourceHasAudio,
+                    )
+                    if (!runtimeCheck.isRunnable) {
+                        runtimeCheck
+                    } else if (matchedRoute != null) {
+                        CapabilityPlanner.decisionForRoute(
+                            eligibleRoute = matchedRoute,
+                            device = device,
+                            options = updated,
+                            fileSizeBytes = item.originalSize,
+                            sourceDimensions = item.dimensions,
+                        )
+                    } else {
+                        runtimeCheck
+                    }
+                }
+                val canRun = targetFormat.isNotBlank() && newDecision.isRunnable
                 item.copy(
                     options = updated,
                     targetFormat = targetFormat,
+                    selectedRouteId = matchedRoute?.route?.routeId,
+                    routeLimitations = matchedRoute?.warnings.orEmpty(),
                     capabilityDecision = newDecision,
-                    state = if (item.state.isActive) item.state else if (newDecision.isRunnable) TaskState.QUEUED else TaskState.UNSUPPORTED,
-                    statusMessage = if (item.state.isActive) item.statusMessage else if (newDecision.isRunnable) "Ready (${newDecision.status.label})" else newDecision.reason,
-                    errorMessage = if (item.state.isActive) item.errorMessage else if (newDecision.isRunnable) null else newDecision.reason,
+                    state = if (item.state.isActive) item.state else if (canRun) TaskState.QUEUED else TaskState.UNSUPPORTED,
+                    statusMessage = if (item.state.isActive) item.statusMessage else if (canRun) "Ready (${newDecision.status.label})" else newDecision.reason,
+                    errorMessage = if (item.state.isActive) item.errorMessage else if (canRun) null else newDecision.reason,
                 )
             }
         }
@@ -626,7 +855,13 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
     fun convertSingle(itemId: String) {
         if (activeJobs[itemId]?.isActive == true) return
         val current = _queue.value.find { it.id == itemId } ?: return
-        if (current.state.isActive || !current.capabilityDecision.isRunnable || current.availableTargets.isEmpty()) {
+        if (current.state.isActive ||
+            current.state == TaskState.PROBING ||
+            !current.probeState.allowsTargetSelection ||
+            !current.capabilityDecision.isRunnable ||
+            current.targetFormat !in current.availableTargets ||
+            current.availableTargets.isEmpty()
+        ) {
             return
         }
         val job = viewModelScope.launch {
@@ -680,9 +915,12 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
     fun convertAll() {
         val pendingItems = _queue.value.filter {
             it.state != TaskState.COMPLETED &&
+                it.state != TaskState.PROBING &&
+                it.probeState.allowsTargetSelection &&
                 !it.state.isActive &&
                 activeJobs[it.id]?.isActive != true &&
                 it.capabilityDecision.isRunnable &&
+                it.targetFormat in it.availableTargets &&
                 it.availableTargets.isNotEmpty()
         }
         if (pendingItems.isEmpty()) return
@@ -742,9 +980,11 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
         val startTimeMs = System.currentTimeMillis()
 
         val outDir = File(app.cacheDir, "converted").apply { mkdirs() }
+        val stagingDir = File(app.cacheDir, "staging").apply { mkdirs() }
         val baseName = item.name.substringBeforeLast('.', item.name).ifBlank { "converted" }
         val safeBase = baseName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
         val targetExt = item.targetFormat.lowercase()
+        val stagingFile = File(stagingDir, "${safeBase}_${item.id.take(6)}_${System.nanoTime()}_stage.$targetExt")
         val outFile = File(outDir, "${safeBase}_${item.id.take(6)}_converted.$targetExt")
 
         var lastNotifiedPct = -10
@@ -799,7 +1039,7 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
             sourceFormat = item.originalExtension,
             targetFormat = targetExt,
             state = TaskState.PREPARING,
-            tempOutputPath = outFile.absolutePath,
+            tempOutputPath = stagingFile.absolutePath,
         )
 
         if (isHeavy) {
@@ -820,7 +1060,7 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
                 sourceFormat = item.originalExtension,
                 targetFormat = targetExt,
                 state = TaskState.RUNNING,
-                tempOutputPath = outFile.absolutePath,
+                tempOutputPath = stagingFile.absolutePath,
             )
 
             val artifact = ConversionRouter.execute(
@@ -835,10 +1075,21 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
                 options = item.options,
                 outputFile = outFile,
                 sourceHasAudio = item.sourceHasAudio,
+                expectedRouteId = item.selectedRouteId,
+                stagingFileOverride = stagingFile,
                 onStage = ::updateProgress,
             )
 
-            val actualExt = ConversionRegistry.extensionForMime(artifact.mimeType) ?: targetExt
+            if (!artifact.validation.isAcceptableForCompletion) {
+                throw IllegalStateException("Validation failed (${artifact.validation.level.name}): ${artifact.validation.detail}")
+            }
+
+            val actualExt = ConversionRegistry.extensionForMime(artifact.mimeType)?.lowercase() ?: targetExt
+            val extMatches = actualExt == targetExt ||
+                ((actualExt == "jpg" || actualExt == "jpeg") && (targetExt == "jpg" || targetExt == "jpeg"))
+            if (!extMatches) {
+                throw IllegalStateException("Output format mismatch: expected .$targetExt, produced .$actualExt.")
+            }
             val customBase = item.options.customOutputName?.trim()?.takeIf { it.isNotBlank() }
                 ?.let { SafStorageHelper.sanitizeOutputBaseName(it) }
             val dateStamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
@@ -856,11 +1107,7 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
                         q.copy(
                             state = TaskState.COMPLETED,
                             progress = 100,
-                            statusMessage = if (artifact.validation.verified) {
-                                "Verified (${artifact.validation.formatSignature})"
-                            } else {
-                                "Created — limited validation (${artifact.validation.formatSignature})"
-                            },
+                            statusMessage = "Verified (${artifact.validation.formatSignature})",
                             elapsedMs = elapsedMs,
                             convertedFilePath = artifact.outputFile.absolutePath,
                             convertedSize = convertedSize,
@@ -903,7 +1150,8 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
                 capabilityStatus = item.capabilityDecision.status.label,
                 isOutputAccessible = true,
             )
-            historyRepo.addHistoryEntry(historyEntry, artifact.validation.detail)
+            val validationRecord = "[${artifact.validation.level.name}] ${artifact.validation.detail}"
+            historyRepo.addHistoryEntry(historyEntry, validationRecord)
             refreshCacheSize()
 
             val autoFolder = defaultSaveFolderUri.value
@@ -924,17 +1172,20 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
                 }
             }
         } catch (ce: CancellationException) {
-            if (outFile.exists()) outFile.delete()
-            historyRepo.recordTaskState(
-                taskId = item.id,
-                sourceUriString = item.sourceUri.toString(),
-                sourceName = item.name,
-                categoryId = item.category.id,
-                sourceFormat = item.originalExtension,
-                targetFormat = targetExt,
-                state = TaskState.CANCELLED,
-                errorMessage = "Cancelled by user",
-            )
+            withContext(NonCancellable) {
+                if (stagingFile.exists()) stagingFile.delete()
+                if (outFile.exists()) outFile.delete()
+                historyRepo.recordTaskState(
+                    taskId = item.id,
+                    sourceUriString = item.sourceUri.toString(),
+                    sourceName = item.name,
+                    categoryId = item.category.id,
+                    sourceFormat = item.originalExtension,
+                    targetFormat = targetExt,
+                    state = TaskState.CANCELLED,
+                    errorMessage = "Cancelled by user",
+                )
+            }
             _queue.update { list ->
                 list.map { q ->
                     if (q.id == itemId) {
@@ -949,18 +1200,21 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
             }
             throw ce
         } catch (e: Exception) {
-            if (outFile.exists()) outFile.delete()
             val msg = e.message ?: "Conversion failed"
-            historyRepo.recordTaskState(
-                taskId = item.id,
-                sourceUriString = item.sourceUri.toString(),
-                sourceName = item.name,
-                categoryId = item.category.id,
-                sourceFormat = item.originalExtension,
-                targetFormat = targetExt,
-                state = TaskState.FAILED,
-                errorMessage = msg,
-            )
+            withContext(NonCancellable) {
+                if (stagingFile.exists()) stagingFile.delete()
+                if (outFile.exists()) outFile.delete()
+                historyRepo.recordTaskState(
+                    taskId = item.id,
+                    sourceUriString = item.sourceUri.toString(),
+                    sourceName = item.name,
+                    categoryId = item.category.id,
+                    sourceFormat = item.originalExtension,
+                    targetFormat = targetExt,
+                    state = TaskState.FAILED,
+                    errorMessage = msg,
+                )
+            }
             _queue.update { list ->
                 list.map { q ->
                     if (q.id == itemId) {

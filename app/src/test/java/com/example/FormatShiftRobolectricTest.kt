@@ -395,6 +395,7 @@ class FormatShiftRobolectricTest {
     }
 
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun viewModel_saveOptions_appliesCustomOutputName() {
         val samplePng = createSamplePng(File(tempDir, "origin.png"), 20, 20)
         val app = context.applicationContext as Application
@@ -404,7 +405,9 @@ class FormatShiftRobolectricTest {
         vm.addUris(listOf(Uri.fromFile(samplePng)))
         val mainLooper = Shadows.shadowOf(Looper.getMainLooper())
         val deadline = System.currentTimeMillis() + 5_000L
-        while (vm.queue.value.isEmpty() && System.currentTimeMillis() < deadline) {
+        while ((vm.queue.value.isEmpty() || vm.queue.value.any { it.state == TaskState.PROBING }) &&
+            System.currentTimeMillis() < deadline
+        ) {
             mainLooper.idle()
             Thread.sleep(20L)
         }
@@ -481,6 +484,7 @@ class FormatShiftRobolectricTest {
     }
 
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun viewModel_workflowPresetAndUndoRestore_workProperly() {
         val samplePng = createSamplePng(File(tempDir, "workflow_src.png"), 32, 32)
         val app = context.applicationContext as Application
@@ -494,7 +498,9 @@ class FormatShiftRobolectricTest {
         )
         val mainLooper = Shadows.shadowOf(Looper.getMainLooper())
         val deadline = System.currentTimeMillis() + 5_000L
-        while (vm.queue.value.isEmpty() && System.currentTimeMillis() < deadline) {
+        while ((vm.queue.value.isEmpty() || vm.queue.value.any { it.state == TaskState.PROBING }) &&
+            System.currentTimeMillis() < deadline
+        ) {
             mainLooper.idle()
             Thread.sleep(20L)
         }

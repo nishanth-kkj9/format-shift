@@ -190,9 +190,11 @@ class AndroidImagePreflightInspector(
         var sampleBitmap: Bitmap? = null
         return try {
             val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            contentResolver.openInputStream(uri)?.use { input ->
+            val boundsStream = contentResolver.openInputStream(uri)
+                ?: return ImageInspectionResult.Damaged("Could not open image input stream.")
+            boundsStream.use { input ->
                 BitmapFactory.decodeStream(input, null, boundsOpts)
-            } ?: return ImageInspectionResult.Damaged("Could not open image input stream.")
+            }
 
             val w = boundsOpts.outWidth
             val h = boundsOpts.outHeight
