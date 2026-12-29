@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'feature/**']
   pull_request:
   workflow_dispatch:
 
@@ -56,8 +56,8 @@ jobs:
           gradle --version
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list_installed
 
-      - name: Run JVM/Robolectric tests and assemble debug APK
-        run: gradle --no-daemon --stacktrace --console=plain :app:testDebugUnitTest :app:assembleDebug
+      - name: Compile, test, lint, and assemble debug APK
+        run: gradle --no-daemon --stacktrace --console=plain :app:compileDebugKotlin :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
 
       - name: Verify merged debug manifest has no INTERNET permission
         shell: bash
@@ -72,6 +72,33 @@ jobs:
             exit 1
           fi
           echo "Verified INTERNET permission is absent from $manifest"
+
+      - name: Assemble signed release APK only when signing secrets are configured
+        shell: bash
+        env:
+          RELEASE_STORE_FILE: ${{ secrets.RELEASE_STORE_FILE }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [[ -n "$RELEASE_STORE_FILE" && -n "$RELEASE_STORE_PASSWORD" && -n "$RELEASE_KEY_ALIAS" && -n "$RELEASE_KEY_PASSWORD" ]]; then
+            gradle --no-daemon --stacktrace --console=plain :app:assembleRelease
+          else
+            echo "Release signing secrets not configured; skipping :app:assembleRelease so unsigned packaging is not mistaken for a signed build."
+          fi
+
+      - name: Upload test and lint reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: formatshift-ci-reports
+          path: |
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.txt
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4

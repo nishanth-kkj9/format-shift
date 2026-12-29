@@ -1,6 +1,12 @@
-# FormatShift Android — Runtime Capability Matrix
+# FormatShift Android — Format Audit & Runtime Route Matrix
 
-The live Kotlin registry (`ConversionRegistry.kt`) defines **126 source/target contract pairs and 3 explicit exclusions** across the five supported categories:
+This document separates three distinct layers that must **not** be confused:
+
+1. **Contract inventory (`ConversionRegistry.kt`):** **126 theoretical source/target pairs and 3 explicit exclusions**.
+2. **Executable route definitions (`RouteRegistry.kt`):** Explicit routes tying input requirements, output encoder/muxer requirements, a concrete `ExecutorId`, and a concrete `ValidatorId` (plus `SourcePreflight` gating at runtime).
+3. **Physical-device verification (`docs/DEVICE_TEST_MATRIX.md`):** Real hardware/codec proof across API 26–36 devices. Currently **NOT VERIFIED** because no physical device or ADB exists in the cloud build environment.
+
+## Contract Inventory (126 pairs + 3 exclusions)
 
 - **Images:** 8 sources (`png`, `jpg`, `jpeg`, `webp`, `gif`, `bmp`, `ico`, `svg`) × 8 targets − 1 exclusion (`svg -> svg`) = **63 pairs**
 - **Audio:** 6 sources (`mp3`, `wav`, `ogg`, `aac`, `m4a`, `flac`) × 3 targets (`wav`, `m4a`, `aac`) = **18 pairs**
@@ -8,36 +14,35 @@ The live Kotlin registry (`ConversionRegistry.kt`) defines **126 source/target c
 - **Data:** 3 sources (`json`, `csv`, `tsv`) × 5 targets (`json`, `csv`, `tsv`, `xml`, `yaml`) = **15 pairs**
 - **Documents:** 4 sources (`txt`, `md`, `html`, `htm`) × 3 targets (`txt`, `md`, `html`) − 2 exclusions (`html -> md`, `htm -> md`) = **10 pairs**
 
-Additional Android container aliases accepted during detection: `heic`/`heif` (images), `3gp`/`amr` (audio), and `3gp` (video).
+Additional container/source aliases inspected at runtime: `heic`/`heif` (images, API 28+ decode), `3gp`/`amr` (audio), and `3gp` (video). Ambiguous containers (`3gp`, `mp4`, `ebml`, `webm`, `mkv`) keep `category = null` until `MediaExtractor` inspects actual tracks.
 
-> A contract pair is **not** a guarantee that every phone can run it. Runtime availability is determined by `CapabilityPlanner`, Android platform codec discovery (`DeviceCodecProbe`), device RAM/storage limits, and `OutputValidator`.
-
-## Explicit exclusions (3 pairs)
+## Explicit Exclusions (Contract + Unsupported Inputs)
 
 | Source | Target | Reason |
 | --- | --- | --- |
 | `svg` | `svg` | Omitted to avoid wrapping vector markup inside a raster SVG wrapper. |
-| `html` | `md` | Excluded because no arbitrary HTML-to-Markdown parser is enabled. |
-| `htm` | `md` | Excluded because no arbitrary HTML-to-Markdown parser is enabled. |
+| `html` / `htm` | `md` | Excluded because no arbitrary HTML-to-Markdown parser is enabled. |
+| `pdf`, `avif`, `xml`, `yaml`, `yml`, `avi`, `flv`, `wmv`, `wma`, `weba` | `*` | Explicitly rejected by `FormatDetector` / `RouteRegistry.EXCLUDED_ROUTES`. |
 
-## Runtime engine paths (base native Android APK)
+## Executable Routes vs Verification Status
 
 FFmpegKitNext is **not** wired into the base APK conversion router. All conversions use on-device Android or pure Kotlin engines.
 
-| Area | Runtime engine | Status / honest limitations |
-| --- | --- | --- |
-| JSON / CSV / TSV -> JSON / CSV / TSV / XML / YAML | Pure Kotlin (`DataDocumentConverter`) | Offline. Bounded 10M-character streaming read, nesting depth cap (64), CSV formula-injection guard (including leading whitespace/control chars), and XXE-safe XML validation. XML and YAML are **output-only**. |
-| TXT / MD / HTML -> TXT / MD / HTML | Pure Kotlin (`DataDocumentConverter`) | Offline. Markdown and HTML implement a safe supported subset with URL scheme sanitization. `html/htm -> md` is excluded. |
-| PNG / JPG / JPEG / WEBP / BMP / ICO | Android Image Engine | Bounds-checked decode, EXIF orientation normalization, rotate/flip/crop/resize, color adjustments, optional target max file-size (KB) compression for JPG/WEBP, white compositing for alpha-to-JPEG. |
-| Raster image -> GIF | Android Image Engine (`GifEncoder`) | Produces a **single-frame GIF**; does not preserve animation from animated sources. |
-| Raster image -> SVG | Android Image Engine | Embeds PNG content inside an SVG wrapper. This is **not vector tracing**. |
-| SVG input -> PNG / JPG / JPEG / WEBP / BMP / ICO / GIF | AndroidSVG (`SvgAdapter`) | Strictly offline renderer; scripts and external references are rejected. |
-| Audio -> WAV / M4A / AAC | Media3 / MediaCodec | Device-dependent (`DeviceCodecProbe`). Output MP3/OGG/FLAC encoding is **not** enabled in the base APK. |
-| Video -> MP4 / GIF / M4A / AAC / WAV | Media3 / MediaCodec | Device-dependent. Output MOV/WebM/MKV/AVI encoding is **not** enabled in the base APK. |
-| PDF | Not supported | Explicitly excluded from the conversion contract. |
+| Area | Route ID(s) / Engine | Known Limitations | Automated JVM / Robolectric | Physical Hardware (API 26–36) |
+| --- | --- | --- | --- | --- |
+| JSON / CSV / TSV → JSON / CSV / TSV / XML / YAML | `data:structured->*` (`PURE_KOTLIN`) | Bounded 10M-char read, nesting depth cap, CSV formula guard, XXE-safe XML validation. `XML`/`YAML` are output-only. | VERIFIED (unit + Robolectric) | NOT VERIFIED |
+| TXT / MD / HTML → TXT / MD / HTML | `document:text->*` (`PURE_KOTLIN`) | Safe lightweight subset with URL scheme sanitization. `html/htm -> md` excluded. | VERIFIED (unit + Robolectric) | NOT VERIFIED |
+| Raster → JPG / JPEG / PNG / WEBP / BMP / ICO | `image:raster->*`, `image:heif->*` (`ANDROID_IMAGE`) | Lossy compression on JPG/WEBP; alpha flattened on JPG; EXIF stripped. `HEIC`/`HEIF` requires API 28+. | VERIFIED (Robolectric native graphics; WEBP host fallback noted) | NOT VERIFIED |
+| Raster → GIF | `image:raster->gif`, `image:heif->gif` (`ANDROID_IMAGE` + `GifEncoder`) | **Single-frame GIF** (256-color palette); animated sources flatten. | VERIFIED (Robolectric) | NOT VERIFIED |
+| Raster → SVG | `image:raster->svg`, `image:heif->svg` (`ANDROID_IMAGE_SVG_WRAPPER`, Beta) | **Raster-in-SVG wrapper** (embeds PNG in `<svg>`, not vector tracing). | VERIFIED (Robolectric) | NOT VERIFIED |
+| SVG → Raster / ICO / GIF | `image:svg->*` (`SVG_RENDERER` / AndroidSVG) | Offline rendering only; scripts and external references rejected; max 4 MB SVG input. | VERIFIED (Robolectric) | NOT VERIFIED |
+| Audio → WAV / M4A / AAC | `audio:any->*` (`MEDIA3_MEDIACODEC`) | Device codec dependent; AAC encoder required for `m4a`/`aac`. No MP3/OGG/FLAC output. | Preflight & validation rules verified; hardware codec `MediaExtractor` falls back on host `LinkageError` | NOT VERIFIED |
+| Video → MP4 | `video:any->mp4` (`MEDIA3_MEDIACODEC`) | Lossy H.264/AAC transcode; requires video decoder + H.264 encoder (+ AAC encoder if audio kept). Subtitles/data tracks dropped. No WebM/MKV/MOV/AVI output. | Preflight & validation rules verified | NOT VERIFIED |
+| Video → GIF | `video:any->gif` (`MEDIA3_VIDEO_TO_GIF`, Beta) | Bounded clip (**max 8s / 80 frames**), audio removed, 256-color palette. | Preflight & GIF frame validator verified | NOT VERIFIED |
+| Video → WAV / M4A / AAC | `video:any->*` (`MEDIA3_VIDEO_AUDIO_EXTRACT`) | Shown **only** when a source audio track is confirmed by `MediaExtractor`. | Preflight & silent-video rejection verified | NOT VERIFIED |
 
-## Validation and device testing
+## Probe & Output-Integrity Gates
 
-- `ValidationEvidence.verified = true` means container signature **and** structural/track checks passed (including mute-track mismatch detection for muted video outputs and well-formed XML parsing).
-- JVM/Robolectric unit tests validate deterministic conversion logic, security guards, registry counts, and ViewModel/storage flows. They **do not** prove hardware `MediaCodec` compatibility across physical devices.
-- Physical-device testing across representative Android 8–16 hardware remains required before claiming broad device compatibility.
+- Queue items enter `TaskState.PROBING` with no targets exposed until `FormatDetector.inspectFromUri` + `SourcePreflight.evaluate` complete.
+- Conversions revalidate live source/route eligibility immediately before execution, refuse to overwrite `file://` source files, write to unique task-specific staging files, and require `ValidationEvidence.isAcceptableForCompletion` (`VERIFIED_STRUCTURE` or `VERIFIED_DECODE_SAMPLE`) before publication and `TaskState.COMPLETED`.
+- `CREATED_UNVERIFIED`, `FAILED_VALIDATION`, and `NONE` never qualify for `COMPLETED`.
