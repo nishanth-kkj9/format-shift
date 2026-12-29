@@ -43,7 +43,11 @@ data class OptionVisibility(
 )
 
 /**
- * Defines all conversion formats supported natively on-device without external FFmpeg binaries.
+ * Reference contract inventory of native on-device conversion pairs (no external FFmpeg binaries).
+ *
+ * NOTE: [ALL_CONTRACT_PAIRS] is a documentation/contract matrix only — it is NOT proof that every
+ * pair is runnable on a specific file or Android device. Explicit executable route contracts live
+ * in [RouteRegistry] and must pass source probing and device capability checks before selection.
  */
 object ConversionRegistry {
 
