@@ -324,10 +324,17 @@ class Phase6UiAndLifecycleTest {
             .orEmpty()
         assertTrue("Expected cancelled task staging files to be deleted", finalLeftovers.isEmpty())
 
-        // Also verify DB journal does not remain stuck in RUNNING/PREPARING.
-        val activeJournalRows = runBlocking {
-            FormatShiftDatabase.getInstance(app).formatShiftDao().getInterruptedTasks()
-                .filter { it.taskId == id }
+        // Also verify DB journal does not remain stuck in RUNNING/PREPARING once NonCancellable cleanup finishes.
+        var activeJournalRows: List<com.example.storage.TaskJournalEntity> = emptyList()
+        val journalDeadline = System.currentTimeMillis() + 2_000L
+        while (System.currentTimeMillis() < journalDeadline) {
+            mainLooper.idle()
+            activeJournalRows = runBlocking {
+                FormatShiftDatabase.getInstance(app).formatShiftDao().getInterruptedTasks()
+                    .filter { it.taskId == id }
+            }
+            if (activeJournalRows.isEmpty()) break
+            Thread.sleep(25L)
         }
         assertTrue("Expected cancelled task not to remain active in Room journal", activeJournalRows.isEmpty())
     }

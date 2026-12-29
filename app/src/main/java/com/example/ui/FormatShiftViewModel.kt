@@ -1031,27 +1031,27 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
             }
         }
 
-        historyRepo.recordTaskState(
-            taskId = item.id,
-            sourceUriString = item.sourceUri.toString(),
-            sourceName = item.name,
-            categoryId = item.category.id,
-            sourceFormat = item.originalExtension,
-            targetFormat = targetExt,
-            state = TaskState.PREPARING,
-            tempOutputPath = stagingFile.absolutePath,
-        )
-
-        if (isHeavy) {
-            ConversionForegroundService.startOrUpdate(
-                context = app,
-                title = "Converting ${item.name}",
-                detail = "Preparing ${targetExt.uppercase()} pipeline...",
-                progress = 5,
-            )
-        }
-
         try {
+            historyRepo.recordTaskState(
+                taskId = item.id,
+                sourceUriString = item.sourceUri.toString(),
+                sourceName = item.name,
+                categoryId = item.category.id,
+                sourceFormat = item.originalExtension,
+                targetFormat = targetExt,
+                state = TaskState.PREPARING,
+                tempOutputPath = stagingFile.absolutePath,
+            )
+
+            if (isHeavy) {
+                ConversionForegroundService.startOrUpdate(
+                    context = app,
+                    title = "Converting ${item.name}",
+                    detail = "Preparing ${targetExt.uppercase()} pipeline...",
+                    progress = 5,
+                )
+            }
+
             historyRepo.recordTaskState(
                 taskId = item.id,
                 sourceUriString = item.sourceUri.toString(),
@@ -1101,37 +1101,6 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
             val convertedSize = artifact.outputFile.length()
             val elapsedMs = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(1L)
 
-            _queue.update { list ->
-                list.map { q ->
-                    if (q.id == itemId) {
-                        q.copy(
-                            state = TaskState.COMPLETED,
-                            progress = 100,
-                            statusMessage = "Verified (${artifact.validation.formatSignature})",
-                            elapsedMs = elapsedMs,
-                            convertedFilePath = artifact.outputFile.absolutePath,
-                            convertedSize = convertedSize,
-                            convertedName = convertedName,
-                            convertedMime = artifact.mimeType,
-                            validationEvidence = artifact.validation,
-                            dimensions = artifact.dimensions ?: q.dimensions,
-                            durationMs = artifact.durationMs ?: q.durationMs,
-                        )
-                    } else q
-                }
-            }
-
-            historyRepo.recordTaskState(
-                taskId = item.id,
-                sourceUriString = item.sourceUri.toString(),
-                sourceName = item.name,
-                categoryId = item.category.id,
-                sourceFormat = item.originalExtension,
-                targetFormat = targetExt,
-                state = TaskState.COMPLETED,
-                tempOutputPath = artifact.outputFile.absolutePath,
-            )
-
             val timeLabel = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
             val historyEntry = ConversionHistoryItem(
                 id = UUID.randomUUID().toString(),
@@ -1151,7 +1120,39 @@ class FormatShiftViewModel(application: Application) : AndroidViewModel(applicat
                 isOutputAccessible = true,
             )
             val validationRecord = "[${artifact.validation.level.name}] ${artifact.validation.detail}"
-            historyRepo.addHistoryEntry(historyEntry, validationRecord)
+            runCatching {
+                historyRepo.recordTaskState(
+                    taskId = item.id,
+                    sourceUriString = item.sourceUri.toString(),
+                    sourceName = item.name,
+                    categoryId = item.category.id,
+                    sourceFormat = item.originalExtension,
+                    targetFormat = targetExt,
+                    state = TaskState.COMPLETED,
+                    tempOutputPath = artifact.outputFile.absolutePath,
+                )
+                historyRepo.addHistoryEntry(historyEntry, validationRecord)
+            }
+
+            _queue.update { list ->
+                list.map { q ->
+                    if (q.id == itemId) {
+                        q.copy(
+                            state = TaskState.COMPLETED,
+                            progress = 100,
+                            statusMessage = "Verified (${artifact.validation.formatSignature})",
+                            elapsedMs = elapsedMs,
+                            convertedFilePath = artifact.outputFile.absolutePath,
+                            convertedSize = convertedSize,
+                            convertedName = convertedName,
+                            convertedMime = artifact.mimeType,
+                            validationEvidence = artifact.validation,
+                            dimensions = artifact.dimensions ?: q.dimensions,
+                            durationMs = artifact.durationMs ?: q.durationMs,
+                        )
+                    } else q
+                }
+            }
             refreshCacheSize()
 
             val autoFolder = defaultSaveFolderUri.value

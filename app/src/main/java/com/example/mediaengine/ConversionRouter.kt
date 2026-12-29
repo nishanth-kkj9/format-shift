@@ -110,6 +110,7 @@ object ConversionRouter {
             device = deviceCaps,
             options = options,
             fileSizeBytes = knownSize ?: 0L,
+            sourceDimensions = reprobe.source?.imageInfo?.let { Dimensions(it.width, it.height) },
             sourceHasAudio = resolvedSourceHasAudio,
         )
         if (!decision.isRunnable) {
