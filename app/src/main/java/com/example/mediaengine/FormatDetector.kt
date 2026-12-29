@@ -118,7 +118,24 @@ object FormatDetector {
                 diagnostics = listOf("Read failure: ${e.message ?: e::class.simpleName}"),
             )
         }
-        return inspect(fileName, mimeType, header, fileSizeBytes)
+        val resolvedSize = fileSizeBytes ?: resolveSizeOrNull(contentResolver, uri)
+        return inspect(fileName, mimeType, header, resolvedSize)
+    }
+
+    private fun resolveSizeOrNull(contentResolver: ContentResolver, uri: Uri): Long? {
+        if (uri.scheme == ContentResolver.SCHEME_FILE) {
+            val path = uri.path ?: return null
+            val f = java.io.File(path)
+            return if (f.exists()) f.length() else null
+        }
+        return runCatching {
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                    if (idx >= 0 && !cursor.isNull(idx)) cursor.getLong(idx) else null
+                } else null
+            }
+        }.getOrNull()
     }
 
     /**

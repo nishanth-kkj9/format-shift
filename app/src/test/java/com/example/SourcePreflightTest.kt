@@ -47,7 +47,7 @@ class SourcePreflightTest {
     private fun fakeCodecInspector(
         decoder: (DetectedTrack) -> CapabilityCheckResult = { CapabilityCheckResult.SUPPORTED },
         encoder: (String) -> CapabilityCheckResult = { CapabilityCheckResult.SUPPORTED },
-        muxer: (OutputMuxerKind, Int) -> CapabilityCheckResult = { m, _ ->
+        muxerCheck: (OutputMuxerKind, Int) -> CapabilityCheckResult = { m, _ ->
             if (m == OutputMuxerKind.NONE) CapabilityCheckResult.UNSUPPORTED else CapabilityCheckResult.SUPPORTED
         },
     ) = object : CodecCapabilityInspector {
@@ -63,7 +63,7 @@ class SourcePreflightTest {
             profile: Int?,
             level: Int?,
         ) = encoder(mime)
-        override fun checkMuxer(muxerKind: OutputMuxerKind, apiLevel: Int) = muxer(muxerKind, apiLevel)
+        override fun checkMuxer(muxer: OutputMuxerKind, apiLevel: Int) = muxerCheck(muxer, apiLevel)
     }
 
     private fun stage1Recognized(
@@ -207,7 +207,7 @@ class SourcePreflightTest {
             device = baseDevice(),
             codecInspector = fakeCodecInspector(
                 encoder = { mime -> if (mime == "audio/mp4a-latm") CapabilityCheckResult.UNSUPPORTED else CapabilityCheckResult.SUPPORTED },
-                muxer = { m, _ -> if (m == OutputMuxerKind.MEDIA3_MP4_DEFAULT) CapabilityCheckResult.UNSUPPORTED else CapabilityCheckResult.SUPPORTED },
+                muxerCheck = { m, _ -> if (m == OutputMuxerKind.MEDIA3_MP4_DEFAULT) CapabilityCheckResult.UNSUPPORTED else CapabilityCheckResult.SUPPORTED },
             ),
             mediaInspector = { TrackInspectionResult.Inspected(avTracks, durationMs = 5000L) },
         )
