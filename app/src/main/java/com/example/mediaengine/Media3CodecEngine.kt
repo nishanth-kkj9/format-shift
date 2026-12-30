@@ -302,14 +302,16 @@ object Media3CodecEngine {
             var framesAdded = 0
             FileOutputStream(outputFile).use { fos ->
                 val encoder = GifEncoder()
-                encoder.setDelay((1000 / fps).coerceAtLeast(40))
+                // Match the sampling step, so capping the frame count does not speed up playback.
+                encoder.setDelay((clipMs / frameCount).toInt().coerceAtLeast(40))
                 encoder.start(fos)
 
                 for (i in 0 until frameCount) {
                     coroutineContext.ensureActive()
                     val timeUs = i * stepUs
-                    val frame = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                        ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                    // Exact frame first: sync (key) frames are seconds apart and make the GIF freeze.
+                    val frame = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                        ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                     if (frame != null) {
                         val scale = min(1f, maxDim.toFloat() / maxOf(frame.width, frame.height))
                         val scaled = if (scale < 1f) {

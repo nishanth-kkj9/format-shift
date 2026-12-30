@@ -2,6 +2,8 @@ package com.example
 
 import com.example.core.DataConversionOptions
 import com.example.documentengine.DataDocumentConverter
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -147,5 +149,23 @@ class DataDocumentConverterTest {
     fun blankTextDocument_isRejectedCleanly() {
         val outHtml = tempFolder.newFile("blank.html")
         DataDocumentConverter.convert("   \n  ", "blank.txt", "html", DataConversionOptions(), outHtml) {}
+    }
+
+    @Test
+    fun jsonToCsv_keepsKeysThatOnlyLaterRecordsHave() {
+        val json = Json.parseToJsonElement("""[{"a":1},{"a":2,"b":3}]""")
+        assertEquals("a,b\n1,\n2,3", DataDocumentConverter.jsonToCsv(json))
+    }
+
+    @Test
+    fun jsonToCsv_leavesSignedNumbersAloneButStillGuardsFormulas() {
+        val json = Json.parseToJsonElement("""[{"n":-5,"f":"=1+1","g":"-2+3"}]""")
+        assertEquals("n,f,g\n-5,'=1+1,'-2+3", DataDocumentConverter.jsonToCsv(json))
+    }
+
+    @Test
+    fun csvToJson_keepsRepeatedColumns() {
+        val rows = DataDocumentConverter.csvToJson("id,id,id_2\n1,2,3")
+        assertEquals("""[{"id":"1","id_2":"2","id_2_2":"3"}]""", rows.toString())
     }
 }

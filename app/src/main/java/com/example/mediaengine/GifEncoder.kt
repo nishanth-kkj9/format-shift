@@ -13,6 +13,10 @@ class GifEncoder {
     private var width = 0
     private var height = 0
     private var delayCs = 10
+
+    private companion object {
+        const val TRANSPARENT_INDEX = 255
+    }
     private var out: OutputStream? = null
     private var started = false
     private var firstFrame = true
@@ -43,7 +47,7 @@ class GifEncoder {
     }
 
     fun setDelay(ms: Int) {
-        delayCs = (ms / 10).coerceAtLeast(2)
+        delayCs = ((ms + 5) / 10).coerceAtLeast(2)
     }
 
     fun start(os: OutputStream): Boolean {
@@ -80,7 +84,7 @@ class GifEncoder {
         if (scaled !== bitmap) scaled.recycle()
 
         val indexed = quantize(pixels)
-        writeGraphicControlExt(os)
+        writeGraphicControlExt(os, hasTransparency = pixels.any { (it ushr 24) < 64 })
         writeImageDescriptor(os)
         writeLzwPixels(os, indexed)
         return true
@@ -108,14 +112,15 @@ class GifEncoder {
             val g = (argb ushr 8) and 0xFF
             val b = argb and 0xFF
             if (a < 64) {
-                outIdx[i] = 0
+                outIdx[i] = TRANSPARENT_INDEX.toByte()
                 continue
             }
             val maxDiff = maxOf(abs(r - g), abs(g - b), abs(r - b))
             if (maxDiff < 10) {
                 val lum = (r + g + b) / 3
                 val grayIdx = 216 + ((lum * 39 + 127) / 255).coerceIn(0, 39)
-                outIdx[i] = grayIdx.toByte()
+                // The top gray slot is reserved for transparency; index 215 is the same white.
+                outIdx[i] = (if (grayIdx == TRANSPARENT_INDEX) 215 else grayIdx).toByte()
             } else {
                 val ri = ((r * 5 + 127) / 255).coerceIn(0, 5)
                 val gi = ((g * 5 + 127) / 255).coerceIn(0, 5)
@@ -158,13 +163,14 @@ class GifEncoder {
         os.write(0)
     }
 
-    private fun writeGraphicControlExt(os: OutputStream) {
+    private fun writeGraphicControlExt(os: OutputStream, hasTransparency: Boolean) {
         os.write(0x21)
         os.write(0xF9)
         os.write(4)
-        os.write(0x00)
+        // 0x09 = restore to background between frames, with a transparent color index.
+        os.write(if (hasTransparency) 0x09 else 0x00)
         writeShort(os, delayCs)
-        os.write(0)
+        os.write(if (hasTransparency) TRANSPARENT_INDEX else 0)
         os.write(0)
     }
 

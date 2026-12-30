@@ -258,4 +258,10 @@ class FormatDetectorTest {
         assertEquals(FileProbeState.UNKNOWN_FORMAT, probe.state)
         assertNotNull(probe.userMessage)
     }
+
+    @Test
+    fun textStartingWithAShortSignatureIsNotMistakenForABinaryFile() {
+        val result = FormatDetector.detect("people.csv", "text/csv", "BMI,weight\n22,70\n".toByteArray())
+        assertEquals("csv", result.sourceFormat)
+    }
 }

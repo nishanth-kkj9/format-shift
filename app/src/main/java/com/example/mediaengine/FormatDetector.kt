@@ -181,7 +181,13 @@ object FormatDetector {
         }
 
         // Stage 1a: Magic/container byte sniffing (stronger than extension/MIME)
-        val magic = sniffMagic(headerBytes, extHint.orEmpty())
+        // Short signatures such as "BM" or "ID3" also begin ordinary text ("BMI,weight"). Ignore them
+        // for text extensions unless the header holds a zero byte, which real binary files do.
+        val magic = sniffMagic(headerBytes, extHint.orEmpty())?.takeUnless {
+            it in setOf("bmp", "mp3", "ogg", "flv") &&
+                extHint.orEmpty().lowercase() in setOf("csv", "tsv", "json", "txt", "md", "html", "htm") &&
+                headerBytes.none { byte -> byte == 0.toByte() }
+        }
         val isCompleteSample = if (fileSizeBytes != null) {
             fileSizeBytes <= headerBytes.size.toLong()
         } else {

@@ -330,9 +330,6 @@ fun FileQueueCard(
                             val doneLine = buildString {
                                 append(FormatUtils.formatBytes(item.convertedSize))
                                 if (pctSaved > 0) append(" • Saved $pctSaved%")
-                                item.validationEvidence?.let { ev ->
-                                    append(" • ${ev.formatSignature}")
-                                }
                                 if (!item.savedOutputUri.isNullOrBlank()) {
                                     append(" • Saved")
                                 }

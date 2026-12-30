@@ -322,7 +322,8 @@ $html
         }
         val firstObj = arr.first() as? JsonObject
             ?: return arr.joinToString("\n") { csvCell(it, delimiter) }
-        val headers = firstObj.keys.toList()
+        // Union of every record's keys, so fields that appear only in later records are not dropped.
+        val headers = arr.filterIsInstance<JsonObject>().flatMap { it.keys }.distinct()
         if (headers.isEmpty()) {
             throw IllegalArgumentException("Cannot export an empty JSON object to CSV/TSV.")
         }
@@ -334,13 +335,20 @@ $html
         return (listOf(headerLine) + rows).joinToString("\n")
     }
 
+    private val plainNumber = Regex("^[+-]?([0-9]+(\\.[0-9]+)?|\\.[0-9]+)([eE][+-]?[0-9]+)?$")
+
     private fun csvCell(value: JsonElement?, delimiter: String): String {
         if (value == null || value is JsonNull) return ""
         val strVal = when (value) {
             is JsonPrimitive -> value.content
             else -> compactJson.encodeToString(JsonElement.serializer(), value)
         }
-        val guarded = if (Regex("^[\\s\\x00-\\x1F]*[=+\\-@]").containsMatchIn(strVal) && !strVal.startsWith("\"")) {
+        // Spreadsheet formula guard. Plain signed numbers such as -5 are data, not formulas.
+        val guarded = if (
+            Regex("^[\\s\\x00-\\x1F]*[=+\\-@]").containsMatchIn(strVal) &&
+            !strVal.startsWith("\"") &&
+            !plainNumber.matches(strVal)
+        ) {
             "'$strVal"
         } else {
             strVal
@@ -359,13 +367,21 @@ $html
         if (headers.all { it.isBlank() }) {
             throw IllegalArgumentException("CSV/TSV header row is empty.")
         }
+        // Repeated column names get a numeric suffix; a JSON object would otherwise keep only the last one.
+        val used = mutableSetOf<String>()
+        val keys = headers.map { header ->
+            var key = header
+            var n = 2
+            while (!used.add(key)) key = "${header}_${n++}"
+            key
+        }
         return buildJsonArray {
             for (i in 1 until records.size) {
                 val values = records[i]
                 if (values.size == 1 && values[0].trim().isEmpty()) continue
                 add(buildJsonObject {
-                    headers.forEachIndexed { idx, header ->
-                        put(header, JsonPrimitive(values.getOrNull(idx).orEmpty()))
+                    keys.forEachIndexed { idx, key ->
+                        put(key, JsonPrimitive(values.getOrNull(idx).orEmpty()))
                     }
                 })
             }
